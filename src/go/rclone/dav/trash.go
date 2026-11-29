@@ -1,4 +1,4 @@
-package nextcloud
+package dav
 
 // trash.go takes a file or folder out of Nextcloud's trash bin for the network drive's trash (trash/trashbin.go). Nextcloud lists the trash bin at remote.php/dav/trashbin/USER/trash with each entry's original location and deletion time; moving an entry into remote.php/dav/trashbin/USER/restore puts it back where it was (https://docs.nextcloud.com/server/latest/developer_manual/client_apis/WebDAV/trashbin.html). rclone's WebDAV backend doesn't reach the trash bin, so the requests are made here, as in tags.go.
 
@@ -46,6 +46,9 @@ func Restore(ctx context.Context, remote, location string, deleted time.Time) er
 	opt, err := Options(remote)
 	if err != nil {
 		return err
+	}
+	if opt.Vendor != "nextcloud" {
+		return ErrNotNextcloud
 	}
 	base, prefix, err := trashbinRoot(opt)
 	if err != nil {
@@ -120,4 +123,10 @@ func trashbinRoot(opt *webdav.Options) (base *url.URL, prefix string, err error)
 	}
 	base = &url.URL{Scheme: u.Scheme, User: u.User, Host: u.Host, Path: server + "/remote.php/dav/trashbin/" + user + "/"}
 	return base, strings.Trim(prefix, "/"), nil
+}
+
+// HasTrash tells whether `remote` is a Nextcloud remote, whose trash bin Restore reaches.
+func HasTrash(remote string) bool {
+	opt, err := Options(remote)
+	return err == nil && opt.Vendor == "nextcloud"
 }

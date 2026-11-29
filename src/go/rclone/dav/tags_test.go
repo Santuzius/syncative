@@ -1,4 +1,4 @@
-package nextcloud
+package dav
 
 import (
 	"context"
@@ -80,7 +80,7 @@ func TestQuietFoldersShareTheRootsETag(t *testing.T) {
 	}
 }
 
-// TestFolderTagsOnNextcloud reads folder ETags through the gate on a real server, given as for TestTrashRestoresFromNextcloud: a change shows in its folder only, and all requests share one connection.
+// TestFolderTagsOnNextcloud reads folder ETags through the gate on a real server, given as for TestTrashRestoresFromNextcloud: a change shows in its folder only, and all requests share one connection. SYNCATIVE_NEXTCLOUD_VENDOR names the rclone vendor (owncloud, infinitescale) for an ownCloud server; Infinite Scale renews the ETags asynchronously, so a change may take a moment to show.
 func TestFolderTagsOnNextcloud(t *testing.T) {
 	url, user, pass := os.Getenv("SYNCATIVE_NEXTCLOUD_URL"), os.Getenv("SYNCATIVE_NEXTCLOUD_USER"), os.Getenv("SYNCATIVE_NEXTCLOUD_PASS")
 	if url == "" || user == "" || pass == "" {
@@ -88,7 +88,11 @@ func TestFolderTagsOnNextcloud(t *testing.T) {
 	}
 	t.Setenv("RCLONE_CONFIG_TAGTESTNC_TYPE", "webdav")
 	t.Setenv("RCLONE_CONFIG_TAGTESTNC_URL", url)
-	t.Setenv("RCLONE_CONFIG_TAGTESTNC_VENDOR", "nextcloud")
+	vendor := os.Getenv("SYNCATIVE_NEXTCLOUD_VENDOR")
+	if vendor == "" {
+		vendor = "nextcloud"
+	}
+	t.Setenv("RCLONE_CONFIG_TAGTESTNC_VENDOR", vendor)
 	t.Setenv("RCLONE_CONFIG_TAGTESTNC_USER", user)
 	t.Setenv("RCLONE_CONFIG_TAGTESTNC_PASS", obscure.MustObscure(pass))
 	defer func(d time.Duration) { rclone.AnswerReuse = d }(rclone.AnswerReuse)
@@ -129,7 +133,12 @@ func TestFolderTagsOnNextcloud(t *testing.T) {
 	if _, err := operations.Rcat(ctx, f, base+"/Taxes/b.txt", io.NopCloser(strings.NewReader("b")), time.Now(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if n, tx := tags(); n != notes || tx == taxes {
+	n, tx := tags()
+	for wait := 0; tx == taxes && wait < 20; wait++ {
+		time.Sleep(250 * time.Millisecond)
+		n, tx = tags()
+	}
+	if n != notes || tx == taxes {
 		t.Fatalf("after a change in Taxes: %s %s, was %s %s", n, tx, notes, taxes)
 	}
 	if dials > 1 {

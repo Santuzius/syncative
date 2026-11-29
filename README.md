@@ -35,6 +35,7 @@ Two-way file sync between folders on your Linux computer or Android phone and Go
      - **Dropbox** 🧪: click *Connect* and grant access in your browser
      - **OneDrive** 🧪: click *Connect* and sign in with your Microsoft account in your browser
      - **Nextcloud** 🧪
+     - **ownCloud** 🧪: Classic and Infinite Scale; Infinite Scale usually takes an app token in place of the password
      - **Local** 🧪: a folder on this device in place of the cloud, such as an external disk or a network share the system has mounted
 4. **Add a folder:** click *+*, pick *Sync*, *Cloud backup* or *Local backup*, then a local folder and a remote path. Missing folders get created on both sides. You can change a folder's type later with its ⚙ button.
    - **Network drive** 🧪: the remote folder shows up as a drive, on Linux in an empty folder (needs `fuse3`), on Android in the file manager. Files download when you open them, and recent ones work offline too.

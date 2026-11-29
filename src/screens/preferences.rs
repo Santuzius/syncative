@@ -547,6 +547,7 @@ mod tests {
                 "OneDrive integration",
                 "MEGA integration",
                 "Nextcloud integration",
+                "ownCloud integration",
                 "Local folder as a remote",
                 "Network drive",
                 "Context menu in the file managers Files and Nemo"

@@ -1,6 +1,6 @@
 //! Add-remote flow for every provider Syncative supports:
 //!
-//! - Nextcloud — username + password
+//! - Nextcloud, ownCloud — URL, username + password
 //! - Proton Drive — username + password + optional mailbox password and TOTP
 //! - Local folder (beta) — a folder on this device
 //! - MEGA (beta) — e-mail + password + optional 2FA code
@@ -56,7 +56,7 @@ pub const GDRIVE_CLIENT_ID_GUIDE: &str = "https://rclone.org/drive/#making-your-
 /// Syncative's privacy policy, usable as privacy policy link in the Google consent screen's branding.
 pub const PRIVACY_POLICY: &str = "https://github.com/Santuzius/syncative/blob/main/PRIVACY.md";
 
-/// The backends the auth code can set up, the same kinds a remote has. The picker offers Proton and Google, which the sync algorithm has been exercised against, and Dropbox, OneDrive, Nextcloud and a local folder as beta features (see [`OFFERED`]).
+/// The backends the auth code can set up, the same kinds a remote has. The picker offers Proton and Google, which the sync algorithm has been exercised against, and Dropbox, OneDrive, MEGA, Nextcloud, ownCloud and a local folder as beta features (see [`OFFERED`]).
 pub use crate::domain::remote::ProviderKind;
 
 /// What the add-remote dialog needs to know about a provider.
@@ -70,8 +70,9 @@ impl ProviderKind {
         }
     }
 
-    pub fn is_nextcloud(self) -> bool {
-        matches!(self, ProviderKind::Nextcloud)
+    /// Nextcloud and ownCloud: the form asks for the server's address, username and password.
+    pub fn is_dav(self) -> bool {
+        matches!(self, ProviderKind::Nextcloud | ProviderKind::OwnCloud)
     }
 
     pub fn is_oauth(self) -> bool {
@@ -115,13 +116,14 @@ impl std::fmt::Display for ProviderOption {
 }
 
 /// Every provider the picker can offer, in its order; the beta ones only with the beta features on.
-const OFFERED: [ProviderKind; 7] = [
+const OFFERED: [ProviderKind; 8] = [
     ProviderKind::ProtonDrive,
     ProviderKind::GDrive,
     ProviderKind::Dropbox,
     ProviderKind::OneDrive,
     ProviderKind::Mega,
     ProviderKind::Nextcloud,
+    ProviderKind::OwnCloud,
     ProviderKind::Local,
 ];
 
@@ -149,6 +151,7 @@ impl std::fmt::Display for ProviderKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let label = match self {
             ProviderKind::Nextcloud => "Nextcloud",
+            ProviderKind::OwnCloud => "ownCloud",
             ProviderKind::ProtonDrive => "Proton Drive",
             ProviderKind::Dropbox => "Dropbox",
             ProviderKind::GDrive => "Google Drive",
@@ -315,7 +318,10 @@ pub fn view(draft: &Draft, beta: bool) -> Element<'_, Msg> {
     }
 
     match draft.provider {
-        Some(p) if p.is_nextcloud() => {
+        Some(p) if p.is_dav() => {
+            if p == ProviderKind::OwnCloud && !draft.reauth {
+                body = body.push(instruction("For ownCloud Classic and Infinite Scale. Infinite Scale usually takes an app token in place of the password; its admin decides whether app tokens or passwords are allowed."));
+            }
             body = body.push(field(
                 "URL",
                 input("https://cloud.example.org", &draft.url, Msg::UrlChanged),

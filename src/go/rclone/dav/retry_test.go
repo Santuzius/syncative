@@ -1,4 +1,4 @@
-package nextcloud
+package dav
 
 import (
 	"context"

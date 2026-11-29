@@ -13,17 +13,20 @@ pub enum ProviderKind {
     Mega,
     Nextcloud,
     OneDrive,
+    /// ownCloud Classic or Infinite Scale: rclone's WebDAV backend with vendor `owncloud` or `infinitescale`, which Syncative tells from the server's status.php.
+    OwnCloud,
     ProtonDrive,
 }
 
 impl ProviderKind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Dropbox,
         Self::GDrive,
         Self::Local,
         Self::Mega,
         Self::Nextcloud,
         Self::OneDrive,
+        Self::OwnCloud,
         Self::ProtonDrive,
     ];
 
@@ -36,15 +39,26 @@ impl ProviderKind {
             Self::Mega => "mega",
             // Syncative's own Proton backend (src/go/proton/rclonefs).
             Self::ProtonDrive => "native-proton",
-            // Nextcloud is the WebDAV remote Syncative sets up.
-            Self::Nextcloud => "webdav",
+            // Nextcloud and ownCloud are the WebDAV remotes Syncative sets up; the vendor tells them apart.
+            Self::Nextcloud | Self::OwnCloud => "webdav",
             Self::OneDrive => "onedrive",
         }
     }
 
-    /// The kind of a remote of rclone backend type `t`. Unrecognised types return `None`, treated as "no provider-specific quirks".
+    /// The kind of a remote of rclone backend type `t`; a WebDAV remote counts as Nextcloud, see [`Self::from_rclone_config`] for ownCloud. Unrecognised types return `None`, treated as "no provider-specific quirks".
     pub fn from_rclone_type(t: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.rclone_type() == t)
+        Self::ALL
+            .into_iter()
+            .filter(|kind| *kind != Self::OwnCloud)
+            .find(|kind| kind.rclone_type() == t)
+    }
+
+    /// The kind of a remote of rclone backend type `t` with the WebDAV vendor `vendor`.
+    pub fn from_rclone_config(t: &str, vendor: Option<&str>) -> Option<Self> {
+        match (t, vendor) {
+            ("webdav", Some(OWNCLOUD_VENDOR | INFINITE_SCALE_VENDOR)) => Some(Self::OwnCloud),
+            _ => Self::from_rclone_type(t),
+        }
     }
 
     /// Interval a fresh remote of this kind should be created with.
@@ -61,10 +75,19 @@ impl ProviderKind {
     pub fn is_beta(self) -> bool {
         matches!(
             self,
-            Self::Dropbox | Self::Nextcloud | Self::OneDrive | Self::Local | Self::Mega
+            Self::Dropbox
+                | Self::Nextcloud
+                | Self::OneDrive
+                | Self::Local
+                | Self::Mega
+                | Self::OwnCloud
         )
     }
 }
+
+/// rclone's WebDAV vendors of the ownCloud products: Classic (ownCloud 10) and Infinite Scale.
+pub const OWNCLOUD_VENDOR: &str = "owncloud";
+pub const INFINITE_SCALE_VENDOR: &str = "infinitescale";
 
 #[derive(Clone, Debug)]
 pub struct Remote {
@@ -290,9 +313,20 @@ mod tests {
             Some(ProviderKind::Nextcloud)
         );
         assert_eq!(ProviderKind::from_rclone_type("bogus"), None);
-        for kind in ProviderKind::ALL {
+        for vendor in [OWNCLOUD_VENDOR, INFINITE_SCALE_VENDOR] {
             assert_eq!(
-                ProviderKind::from_rclone_type(kind.rclone_type()),
+                ProviderKind::from_rclone_config("webdav", Some(vendor)),
+                Some(ProviderKind::OwnCloud)
+            );
+        }
+        assert_eq!(
+            ProviderKind::from_rclone_config("webdav", Some("nextcloud")),
+            Some(ProviderKind::Nextcloud)
+        );
+        for kind in ProviderKind::ALL {
+            let vendor = (kind == ProviderKind::OwnCloud).then_some(OWNCLOUD_VENDOR);
+            assert_eq!(
+                ProviderKind::from_rclone_config(kind.rclone_type(), vendor),
                 Some(kind)
             );
         }

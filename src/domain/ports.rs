@@ -297,11 +297,15 @@ pub trait BackendClient: Send + Sync {
     /// when the remote name isn't in rclone's config.
     fn remote_type(&self, remote: &str) -> Result<Option<String>, String>;
 
-    /// Fill in each remote's [`Remote::provider_kind`] from its backend type; a remote whose type can't be read keeps None.
+    /// Fill in each remote's [`Remote::provider_kind`] from its backend type and, for WebDAV, its vendor; a remote whose type can't be read keeps None.
     fn fill_provider_kinds(&self, remotes: &mut [Remote]) {
         for r in remotes {
             if let Ok(Some(t)) = self.remote_type(&r.name) {
-                r.provider_kind = ProviderKind::from_rclone_type(&t);
+                let vendor = (t == "webdav")
+                    .then(|| self.config(&r.name))
+                    .flatten()
+                    .and_then(|c| c.get("vendor")?.as_str().map(str::to_owned));
+                r.provider_kind = ProviderKind::from_rclone_config(&t, vendor.as_deref());
             }
         }
     }

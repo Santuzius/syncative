@@ -16,11 +16,11 @@ import (
 
 	"syncative/go/rclone"
 	"syncative/go/rclone/changes"
-	"syncative/go/rclone/nextcloud"
+	"syncative/go/rclone/dav"
 
 	"github.com/rclone/rclone/librclone/librclone"
 
-	// Only the rclone backends Syncative can talk to: drive for Google Drive, dropbox, mega (beta, patched in Syncative's fork), onedrive, webdav for Nextcloud, local for the folders on this computer, and alias for the Local folder remotes, which name a folder on this computer (beta). Every other backend (S3, Azure, …) only cost build time and binary size. Rclone's protondrive backend stays out in any case: it links henrybear327/go-proton-api, which collides with the ProtonMail/go-proton-api our own Drive layer (src/go/proton/drive/) uses.
+	// Only the rclone backends Syncative can talk to: drive for Google Drive, dropbox, mega (beta, patched in Syncative's fork), onedrive, webdav for Nextcloud and ownCloud, local for the folders on this computer, and alias for the Local folder remotes, which name a folder on this computer (beta). Every other backend (S3, Azure, …) only cost build time and binary size. Rclone's protondrive backend stays out in any case: it links henrybear327/go-proton-api, which collides with the ProtonMail/go-proton-api our own Drive layer (src/go/proton/drive/) uses.
 	_ "github.com/rclone/rclone/backend/alias"
 	_ "github.com/rclone/rclone/backend/drive"
 	_ "github.com/rclone/rclone/backend/dropbox"
@@ -92,14 +92,14 @@ func RcloneChanges(remote *C.char, dir *C.char, cursor *C.char, cancelled *C.uch
 	return C.CString(string(body))
 }
 
-// RcloneFolderTags reads the change tags (ETags) of folder `path` and, with `depth` 1, of its subfolders on the WebDAV remote `remote`; see nextcloud.FolderTags. Returns JSON, `{"tag":…,"children":{path:tag}}` or `{"error":…}`. Free the result with RcloneFreeString.
+// RcloneFolderTags reads the change tags (ETags) of folder `path` and, with `depth` 1, of its subfolders on the WebDAV remote `remote`; see dav.FolderTags. Returns JSON, `{"tag":…,"children":{path:tag}}` or `{"error":…}`. Free the result with RcloneFreeString.
 //
 //export RcloneFolderTags
 func RcloneFolderTags(remote *C.char, path *C.char, depth C.int, cancelled *C.uchar) (out *C.char) {
 	defer recoverJSON(&out)
 	ctx, stop := rclone.CancelledBy((*uint8)(unsafe.Pointer(cancelled)))
 	defer stop()
-	tag, children, err := nextcloud.FolderTags(ctx, C.GoString(remote), C.GoString(path), int(depth))
+	tag, children, err := dav.FolderTags(ctx, C.GoString(remote), C.GoString(path), int(depth))
 	var body []byte
 	if err != nil {
 		body, _ = json.Marshal(map[string]string{"error": err.Error()})

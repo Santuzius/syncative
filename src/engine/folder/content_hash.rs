@@ -1,6 +1,6 @@
 //! The hash of a local file's content, of the kind its provider keeps of its copy ([`HashKind`]), so the sync can tell whether both hold the same content.
 //!
-//! - SHA-1: Google Drive, Nextcloud, Proton.
+//! - SHA-1: Google Drive, Nextcloud, ownCloud, Proton.
 //! - Dropbox's content hash: the SHA-256 of the SHA-256s of the file's 4 MiB blocks.
 //! - OneDrive's QuickXorHash: the bytes are XORed into a 160-bit value, each byte 11 bits further than the one before, then the length is XORed into the last 64 bits This follows rclone's implementation (backend/onedrive/quickxorhash), whose test vectors the tests use.
 //! - MEGA's fingerprint CRCs ([`super::mega_crc`]): read from sampled windows of the file rather than from all of it.

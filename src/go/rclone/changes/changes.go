@@ -1,4 +1,4 @@
-// Package changes asks a remote once per sync pass what changed since the previous one, so a pass can skip listing it; the sync folders of a remote share the answer. SourceOf tells how a backend reports changes, for the sync and for mounts (package netdrive) alike: the change logs of Google Drive and Dropbox name paths, those of OneDrive, MEGA and Proton items by ID, and Nextcloud renews a folder's ETag with every change below it (package nextcloud). The change-log calls come from Syncative's rclone fork (github.com/Santuzius/rclone, branch syncative), which exports the one-off query rclone's ChangeNotify otherwise runs on a timer.
+// Package changes asks a remote once per sync pass what changed since the previous one, so a pass can skip listing it; the sync folders of a remote share the answer. SourceOf tells how a backend reports changes, for the sync and for mounts (package netdrive) alike: the change logs of Google Drive and Dropbox name paths, those of OneDrive, MEGA and Proton items by ID, and Nextcloud and ownCloud renew a folder's ETag with every change below it (package dav). The change-log calls come from Syncative's rclone fork (github.com/Santuzius/rclone, branch syncative), which exports the one-off query rclone's ChangeNotify otherwise runs on a timer.
 package changes
 
 import (
@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"syncative/go/rclone"
-	"syncative/go/rclone/nextcloud"
+	"syncative/go/rclone/dav"
 
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/cache"
@@ -64,7 +64,7 @@ type Source struct {
 	Items ItemLog
 	// Paths: a log by path (Google Drive, Dropbox; OneDrive and Proton too, which mounts use).
 	Paths PathLog
-	// Tags: folder ETags (Nextcloud).
+	// Tags: folder ETags (Nextcloud, ownCloud).
 	Tags bool
 }
 
@@ -74,7 +74,7 @@ func SourceOf(f fs.Fs, remote string) Source {
 	s.Items, _ = itemLogOf(f)
 	s.Paths, _ = f.(PathLog)
 	if s.Items == nil && s.Paths == nil {
-		_, err := nextcloud.Options(remote)
+		_, err := dav.Options(remote)
 		s.Tags = err == nil
 	}
 	return s
@@ -88,7 +88,7 @@ type Changes struct {
 	Known   bool      `json:"known"`
 	Cursor  string    `json:"cursor"`
 	Changes []Changed `json:"changes"`
-	// Folders: list these folders again, and each subfolder whose ETag changed (Nextcloud).
+	// Folders: list these folders again, and each subfolder whose ETag changed (Nextcloud, ownCloud).
 	Folders []string `json:"folders,omitempty"`
 	// ByID: the log names items by ID; Items replaces Changes, and RootID is the ID of the folder asked about.
 	ByID   bool         `json:"by_id,omitempty"`
@@ -225,9 +225,9 @@ func ChangesSince(ctx context.Context, remote, dir, cursor string) (Changes, err
 	return Changes{}, nil
 }
 
-// tagChangesSince is ChangesSince for Nextcloud: the cursor is the ETag of the folder at `dir`, which changes with everything below it. A missing folder gives no cursor; the listing tells what that means.
+// tagChangesSince is ChangesSince for Nextcloud and ownCloud: the cursor is the ETag of the folder at `dir`, which changes with everything below it. A missing folder gives no cursor; the listing tells what that means.
 func tagChangesSince(ctx context.Context, remote, dir, cursor string) (Changes, error) {
-	tag, _, err := nextcloud.FolderTags(ctx, remote, dir, 0)
+	tag, _, err := dav.FolderTags(ctx, remote, dir, 0)
 	if errors.Is(err, fs.ErrorDirNotFound) {
 		return Changes{Supported: true}, nil
 	}
@@ -354,5 +354,5 @@ func Forget(remote string) {
 	}
 	forgotten[remote]++
 	delete(answers, remote)
-	nextcloud.Forget(remote)
+	dav.Forget(remote)
 }

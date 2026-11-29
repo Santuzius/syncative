@@ -208,7 +208,7 @@ impl SyncativeApp {
                 let existing_id = self.remotes.iter().find(|r| r.name == name).map(|r| r.id);
                 let found = move || existing_id.ok_or_else(|| "Remote not found.".to_owned());
                 type Job = Box<dyn FnOnce() -> Result<RemoteId, String> + Send>;
-                let job: Job = if kind.is_nextcloud() {
+                let job: Job = if kind.is_dav() {
                     if draft.url.trim().is_empty() || draft.user.trim().is_empty() {
                         draft.error = Some("URL and username are required.".to_owned());
                         return Task::none();
@@ -217,12 +217,16 @@ impl SyncativeApp {
                         (draft.url.clone(), draft.user.clone(), draft.pass.clone());
                     if draft.reauth {
                         Box::new(move || {
-                            auth::reauth_nextcloud_remote(&name, &url, &user, &pass, &*rclone)?;
+                            let vendor = auth::server_vendor(kind, &url)?;
+                            auth::reauth_dav_remote(&name, &vendor, &url, &user, &pass, &*rclone)?;
                             found()
                         })
                     } else {
                         Box::new(move || {
-                            auth::add_nextcloud_remote(&name, &url, &user, &pass, &*repo, &*rclone)
+                            let vendor = auth::server_vendor(kind, &url)?;
+                            auth::add_dav_remote(
+                                &name, &vendor, &url, &user, &pass, &*repo, &*rclone,
+                            )
                         })
                     }
                 } else if kind.is_local() {
@@ -516,7 +520,7 @@ impl SyncativeApp {
             provider,
             ..Default::default()
         };
-        // Nextcloud: where and as whom stay as they were; only the password is asked for again.
+        // Nextcloud and ownCloud: where and as whom stay as they were; only the password is asked for again.
         if let Some(config) = self.rclone.config(&name).filter(|c| {
             c.get("type").and_then(|v| v.as_str()) == Some(ProviderKind::Nextcloud.rclone_type())
         }) {
@@ -528,8 +532,11 @@ impl SyncativeApp {
                     .to_owned()
             };
             draft.user = field("user");
-            draft.url = crate::services::auth::nextcloud::form_url(&field("url"), &draft.user);
-            draft.provider = Some(ProviderKind::Nextcloud);
+            draft.url = crate::services::auth::dav::form_url(&field("url"), &draft.user);
+            draft.provider = ProviderKind::from_rclone_config(
+                ProviderKind::Nextcloud.rclone_type(),
+                Some(&field("vendor")),
+            );
         }
         // MEGA: the account stays; the password and a fresh 2FA code are asked for again.
         if let Some(user) = self

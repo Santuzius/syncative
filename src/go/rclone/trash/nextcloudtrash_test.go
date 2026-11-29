@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"syncative/go/rclone/nextcloud"
+	"syncative/go/rclone/dav"
 
 	"github.com/rclone/rclone/fs/config/obscure"
 	"github.com/rclone/rclone/fs/operations"
@@ -51,7 +51,7 @@ func TestTrashRestoresFromNextcloud(t *testing.T) {
 		t.Fatalf("restored size = %d", got)
 	}
 	// Restored from the trash bin, not uploaded: the trash bin no longer holds it.
-	if err := nextcloud.Restore(tt.ctx, "trashtestnc", root+"/note.txt", time.Now()); err == nil || !strings.Contains(err.Error(), "holds no") {
+	if err := dav.Restore(tt.ctx, "trashtestnc", root+"/note.txt", time.Now()); err == nil || !strings.Contains(err.Error(), "holds no") {
 		t.Fatalf("the trash bin still held the file: %v", err)
 	}
 }

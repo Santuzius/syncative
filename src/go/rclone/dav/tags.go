@@ -1,6 +1,6 @@
-package nextcloud
+package dav
 
-// tags.go reads the ETags Nextcloud keeps on folders. The server gives a folder a new ETag whenever anything below it changes, up to the root, so one PROPFIND on a sync folder tells whether anything in it changed, and the ETags of its subfolders tell which branch. rclone's WebDAV backend doesn't read ETags, so the request is made here, with the remote's own options and rclone's HTTP client; the paths are built exactly as the backend builds them, so they match its listings.
+// tags.go reads the ETags Nextcloud and ownCloud (Classic and Infinite Scale) keep on folders. The server gives a folder a new ETag whenever anything below it changes, up to the root, so one PROPFIND on a sync folder tells whether anything in it changed, and the ETags of its subfolders tell which branch. rclone's WebDAV backend doesn't read ETags, so the request is made here, with the remote's own options and rclone's HTTP client; the paths are built exactly as the backend builds them, so they match its listings.
 
 import (
 	"bytes"
@@ -27,8 +27,14 @@ import (
 	"github.com/rclone/rclone/lib/rest"
 )
 
-// ErrNotNextcloud: the remote is no Nextcloud remote, so it has neither folder ETags nor Nextcloud's trash bin.
+// ErrNoFolderTags: the remote is no Nextcloud or ownCloud remote, so it has no folder ETags.
+var ErrNoFolderTags = errors.New("the remote has no folder ETags")
+
+// ErrNotNextcloud: the remote is no Nextcloud remote, so it has no Nextcloud trash bin.
 var ErrNotNextcloud = errors.New("the remote is no Nextcloud remote")
+
+// tagVendors are the WebDAV vendors whose servers renew a folder's ETag with every change below it, up to the root: Nextcloud, ownCloud Classic and ownCloud Infinite Scale (checked on ownCloud 10.16 and Infinite Scale 8.2).
+var tagVendors = map[string]bool{"nextcloud": true, "owncloud": true, "infinitescale": true}
 
 var etagProps = []byte(`<?xml version="1.0"?>
 <d:propfind xmlns:d="DAV:">
@@ -127,7 +133,7 @@ func (g *tagGate) folderTag(dir string, ask func(string) (string, error)) (strin
 	return tag, nil
 }
 
-// Options reads the options of Nextcloud remote `remote`, with the password revealed; ErrNotNextcloud when it is no Nextcloud remote.
+// Options reads the options of Nextcloud or ownCloud remote `remote`, with the password revealed; ErrNoFolderTags when it is neither.
 func Options(remote string) (*webdav.Options, error) {
 	info, err := fs.Find("webdav")
 	if err != nil {
@@ -135,14 +141,14 @@ func Options(remote string) (*webdav.Options, error) {
 	}
 	m := fs.ConfigMap(info.Prefix, info.Options, remote, nil)
 	if kind, _ := m.Get("type"); kind != "webdav" {
-		return nil, ErrNotNextcloud
+		return nil, ErrNoFolderTags
 	}
 	opt := new(webdav.Options)
 	if err := configstruct.Set(m, opt); err != nil {
 		return nil, err
 	}
-	if opt.Vendor != "nextcloud" {
-		return nil, ErrNotNextcloud
+	if !tagVendors[opt.Vendor] {
+		return nil, ErrNoFolderTags
 	}
 	if !strings.HasSuffix(opt.URL, "/") {
 		opt.URL += "/"

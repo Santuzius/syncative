@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"syncative/go/rclone/nextcloud"
+	"syncative/go/rclone/dav"
 
 	rfs "github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config"
@@ -57,11 +57,11 @@ func (t idTrash) restore(ctx context.Context, entry trashEntry) error {
 	return t.Untrash(ctx, entry.ID)
 }
 
-// nextcloudTrash restores from Nextcloud's trash bin by where the entry was and when it went (nextcloud/trash.go); root is the mount's folder on the remote.
+// nextcloudTrash restores from Nextcloud's trash bin by where the entry was and when it went (dav/trash.go); root is the mount's folder on the remote.
 type nextcloudTrash struct{ remote, root string }
 
 func (t nextcloudTrash) restore(ctx context.Context, entry trashEntry) error {
-	return nextcloud.Restore(ctx, t.remote, path.Join(t.root, entry.Path), entry.Deleted)
+	return dav.Restore(ctx, t.remote, path.Join(t.root, entry.Path), entry.Deleted)
 }
 
 // remoteTrashOf is how backend `inner` of remote `remote`, mounted at folder `root`, restores from its trash; nil when it can't.
@@ -69,7 +69,7 @@ func remoteTrashOf(inner rfs.Fs, remote, root string) remoteTrash {
 	if u, ok := inner.(untrasher); ok {
 		return idTrash{u}
 	}
-	if _, err := nextcloud.Options(remote); err == nil {
+	if dav.HasTrash(remote) {
 		return nextcloudTrash{remote, root}
 	}
 	return nil
