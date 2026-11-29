@@ -34,6 +34,7 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/cloudflare/circl v1.6.4 // indirect
+	github.com/coder/websocket v1.8.15 // indirect
 	github.com/coreos/go-semver v0.3.1 // indirect
 	github.com/coreos/go-systemd/v22 v22.6.0 // indirect
 	github.com/cronokirby/saferith v0.33.1-0.20250226174546-1f11f94ce488 // indirect
@@ -58,6 +59,8 @@ require (
 	github.com/jtolds/gls v4.20.0+incompatible // indirect
 	github.com/jzelinskie/whirlpool v0.0.0-20201016144138-0675e54bb004 // indirect
 	github.com/klauspost/cpuid/v2 v2.4.0 // indirect
+	github.com/koofr/go-httpclient v0.0.0-20240520111329-e20f8f203988 // indirect
+	github.com/koofr/go-koofrclient v0.0.0-20221207135200-cbd7fc9ad6a6 // indirect
 	github.com/lanrat/extsort v1.5.0 // indirect
 	github.com/lufia/plan9stats v0.0.0-20260627054121-477a66015f15 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
@@ -66,6 +69,7 @@ require (
 	github.com/mitchellh/go-homedir v1.1.0 // indirect
 	github.com/moby/sys/mountinfo v0.7.2 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
+	github.com/nxadm/tail v1.4.11 // indirect
 	github.com/peterh/liner v1.2.3 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/pkg/xattr v0.4.12 // indirect
@@ -120,8 +124,8 @@ replace github.com/ProtonMail/go-proton-api => ./proton/api
 // in dependency go.mods are ignored; we have to mirror it here.
 replace github.com/go-resty/resty/v2 => github.com/ProtonMail/resty/v2 v2.0.0-20250929142426-e3dc6308c80b
 
-// Syncative's fork exports the one-off change-log query of drive, dropbox and onedrive (rclone/changes.go, rclone/onedrive.go) and drive's Untrash (rclone/trashbin.go), drive retries a refused access token after renewing it, and mega keeps modification times, fingerprints and versions and exports the change log of the event stream (rclone/changes/mega.go), and filen reports SHA-512 and exports the event log (rclone/changes/filen.go); see doc/packaging/release.md.
-replace github.com/rclone/rclone => github.com/Santuzius/rclone v1.76.0-syncative.6.0.20261129165054-855791b3e595
+// Syncative's fork exports the one-off change-log query of drive, dropbox and onedrive (rclone/changes.go, rclone/onedrive.go) and drive's Untrash (rclone/trashbin.go), drive retries a refused access token after renewing it, and mega keeps modification times, fingerprints and versions and exports the change log of the event stream (rclone/changes/mega.go), and filen reports SHA-512 and exports the event log (rclone/changes/filen.go), and koofr follows the event stream for the change log (rclone/changes/changes.go); see doc/packaging/release.md.
+replace github.com/rclone/rclone => github.com/Santuzius/rclone v1.76.0-syncative.6.0.20261129181018-6f59c3df341b
 
 // gopenpgp's -proton release needs Proton's build of go-crypto (FlagForward), but rclone asks for upstream v1.5.2, which Go ranks above v1.5.2-proton.
 replace github.com/ProtonMail/go-crypto => github.com/ProtonMail/go-crypto v1.5.2-proton

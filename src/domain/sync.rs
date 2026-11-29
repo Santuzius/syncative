@@ -369,7 +369,7 @@ pub struct ContentHash {
     pub value: String,
 }
 
-/// The hash a provider keeps of each file: SHA-1 on most, a hash of their own on Dropbox, OneDrive and MEGA, BLAKE3 or SHA-512 on Filen.
+/// The hash a provider keeps of each file: SHA-1 on most, a hash of their own on Dropbox, OneDrive and MEGA, BLAKE3 or SHA-512 on Filen, MD5 on Koofr.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HashKind {
     Sha1,
@@ -383,6 +383,8 @@ pub enum HashKind {
     Blake3,
     /// Filen's SHA-512, which its TypeScript SDK writes, and so its web, desktop and mobile apps.
     Sha512,
+    /// Koofr's MD5.
+    Md5,
 }
 
 impl HashKind {
@@ -396,6 +398,7 @@ impl HashKind {
             Self::Mega => "mega",
             Self::Blake3 => "blake3",
             Self::Sha512 => "sha512",
+            Self::Md5 => "md5",
         }
     }
 

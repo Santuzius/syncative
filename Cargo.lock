@@ -5489,6 +5489,7 @@ dependencies = [
  "ksni",
  "libc",
  "log",
+ "md-5",
  "miniz_oxide",
  "notify-rust",
  "resvg 0.50.0",

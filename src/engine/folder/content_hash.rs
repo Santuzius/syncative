@@ -4,6 +4,7 @@
 //! - Dropbox's content hash: the SHA-256 of the SHA-256s of the file's 4 MiB blocks.
 //! - OneDrive's QuickXorHash: the bytes are XORed into a 160-bit value, each byte 11 bits further than the one before, then the length is XORed into the last 64 bits This follows rclone's implementation (backend/onedrive/quickxorhash), whose test vectors the tests use.
 //! - Filen's BLAKE3 or SHA-512, depending on the app that uploaded the file.
+//! - MD5: Koofr.
 //! - MEGA's fingerprint CRCs ([`super::mega_crc`]): read from sampled windows of the file rather than from all of it.
 
 use std::{fs, io::Read, path::Path};
@@ -61,6 +62,7 @@ enum Hasher {
     QuickXor(Box<QuickXorHasher>),
     Blake3(Box<blake3::Hasher>),
     Sha512(sha2::Sha512),
+    Md5(md5::Md5),
 }
 
 impl Hasher {
@@ -71,6 +73,7 @@ impl Hasher {
             HashKind::QuickXor => Self::QuickXor(Box::default()),
             HashKind::Blake3 => Self::Blake3(Box::default()),
             HashKind::Sha512 => Self::Sha512(sha2::Sha512::new()),
+            HashKind::Md5 => Self::Md5(md5::Md5::new()),
             HashKind::Mega => unreachable!("of_file reads MEGA's CRCs from windows of the file"),
         }
     }
@@ -84,6 +87,7 @@ impl Hasher {
                 h.update(bytes);
             }
             Self::Sha512(h) => h.update(bytes),
+            Self::Md5(h) => h.update(bytes),
         }
     }
 
@@ -94,6 +98,7 @@ impl Hasher {
             Self::QuickXor(h) => h.finish().to_vec(),
             Self::Blake3(h) => h.finalize().as_bytes().to_vec(),
             Self::Sha512(h) => h.finalize().to_vec(),
+            Self::Md5(h) => h.finalize().to_vec(),
         }
     }
 }
@@ -275,6 +280,15 @@ mod tests {
         assert_eq!(
             hash(HashKind::Sha512, b"abc"),
             "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+        );
+    }
+
+    #[test]
+    fn koofrs_md5_matches_its_published_vector() {
+        // MD5 of "abc" (RFC 1321, appendix A.5).
+        assert_eq!(
+            hash(HashKind::Md5, b"abc"),
+            "900150983cd24fb0d6963f7d28e17f72"
         );
     }
 

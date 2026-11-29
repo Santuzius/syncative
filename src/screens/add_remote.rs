@@ -5,6 +5,7 @@
 //! - Local folder (beta) — a folder on this device
 //! - MEGA (beta) — e-mail + password + optional 2FA code
 //! - Filen (beta) — e-mail + password + optional 2FA code
+//! - Koofr (beta) — e-mail + app password
 //! - Dropbox / Google Drive / OneDrive — OAuth2 via `rclone authorize`
 //!   (launches the default browser; the user confirms, rclone prints
 //!   the token, we pass it to config/create)
@@ -47,6 +48,8 @@ pub enum Msg {
     CopyAuthLink,
     /// Open rclone's guide for creating a Google Drive client ID.
     OpenClientIdGuide,
+    /// Open the page of Koofr's web app where app passwords are made.
+    OpenKoofrAppPasswords,
     /// Copy Syncative's privacy policy link (for the Google consent screen's branding).
     CopyPrivacyLink,
 }
@@ -57,7 +60,7 @@ pub const GDRIVE_CLIENT_ID_GUIDE: &str = "https://rclone.org/drive/#making-your-
 /// Syncative's privacy policy, usable as privacy policy link in the Google consent screen's branding.
 pub const PRIVACY_POLICY: &str = "https://github.com/Santuzius/syncative/blob/main/PRIVACY.md";
 
-/// The backends the auth code can set up, the same kinds a remote has. The picker offers Proton and Google, which the sync algorithm has been exercised against, and Dropbox, OneDrive, MEGA, Filen, Nextcloud, ownCloud and a local folder as beta features (see [`OFFERED`]).
+/// The backends the auth code can set up, the same kinds a remote has. The picker offers Proton and Google, which the sync algorithm has been exercised against, and Dropbox, OneDrive, MEGA, Filen, Koofr, Nextcloud, ownCloud and a local folder as beta features (see [`OFFERED`]).
 pub use crate::domain::remote::ProviderKind;
 
 /// What the add-remote dialog needs to know about a provider.
@@ -102,6 +105,10 @@ impl ProviderKind {
         matches!(self, ProviderKind::Filen)
     }
 
+    pub fn is_koofr(self) -> bool {
+        matches!(self, ProviderKind::Koofr)
+    }
+
     /// The name in the window, with the beta mark where it applies.
     pub fn label(self) -> String {
         crate::services::preferences::beta::marked(&self.to_string(), self.is_beta())
@@ -121,13 +128,14 @@ impl std::fmt::Display for ProviderOption {
 }
 
 /// Every provider the picker can offer, in its order; the beta ones only with the beta features on.
-const OFFERED: [ProviderKind; 9] = [
+const OFFERED: [ProviderKind; 10] = [
     ProviderKind::ProtonDrive,
     ProviderKind::GDrive,
     ProviderKind::Dropbox,
     ProviderKind::OneDrive,
     ProviderKind::Mega,
     ProviderKind::Filen,
+    ProviderKind::Koofr,
     ProviderKind::Nextcloud,
     ProviderKind::OwnCloud,
     ProviderKind::Local,
@@ -165,6 +173,7 @@ impl std::fmt::Display for ProviderKind {
             ProviderKind::Local => "Local",
             ProviderKind::Mega => "MEGA",
             ProviderKind::Filen => "Filen",
+            ProviderKind::Koofr => "Koofr",
         };
         f.write_str(label)
     }
@@ -176,7 +185,7 @@ pub struct Draft {
     pub provider: Option<ProviderKind>,
     // WebDAV-family:
     pub url: String,
-    // WebDAV, Proton Drive, MEGA, Filen:
+    // WebDAV, Proton Drive, MEGA, Filen, Koofr:
     pub user: String,
     pub pass: String,
     // Proton Drive, MEGA, Filen:
@@ -428,6 +437,24 @@ pub fn view(draft: &Draft, beta: bool) -> Element<'_, Msg> {
                     &draft.totp,
                     Msg::TotpChanged,
                 ),
+            ));
+        }
+        Some(p) if p.is_koofr() => {
+            body = body.push(third_party_notice("Koofr"));
+            body = body.push(instruction("Koofr needs an app password for Syncative: in Koofr's web app, open Preferences → Password and generate one under App passwords."));
+            body = body.push(
+                button(text("Create an app password").size(TEXT))
+                    .padding([6, 14])
+                    .style(theme::button_secondary)
+                    .on_press(Msg::OpenKoofrAppPasswords),
+            );
+            body = body.push(field(
+                "E-mail",
+                input("example@koofr.net", &draft.user, Msg::UserChanged),
+            ));
+            body = body.push(field(
+                "App password",
+                input("app password", &draft.pass, Msg::PassChanged).secure(true),
             ));
         }
         Some(p) if p.needs_own_client_id() => {

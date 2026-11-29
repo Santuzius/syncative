@@ -2,6 +2,7 @@
 //!
 //! - [`dav`] — Nextcloud and ownCloud (URL, username + password; the server's product picks rclone's WebDAV vendor), beta.
 //! - [`filen`] — Filen (e-mail + password + optional 2FA code), beta.
+//! - [`koofr`] — Koofr (e-mail + app password), beta.
 //! - [`local`] — a folder on this device (rclone's `alias`), beta.
 //! - [`mega`] — MEGA (e-mail + password + optional 2FA code), beta.
 //! - [`oauth`] — Dropbox / Google Drive / OneDrive (rclone's `authorize` flow, run in-process).
@@ -10,6 +11,7 @@
 
 pub mod dav;
 pub mod filen;
+pub mod koofr;
 pub mod local;
 pub mod mega;
 pub mod oauth;
@@ -19,6 +21,7 @@ pub mod proton;
 // keep working without forcing every caller to spell out the submodule.
 pub use dav::{add_dav_remote, reauth_dav_remote, server_vendor};
 pub use filen::{add_filen_remote, reauth_filen_remote};
+pub use koofr::{add_koofr_remote, reauth_koofr_remote};
 pub use local::{add_local_remote, change_local_folder, local_folder};
 pub use mega::{add_mega_remote, reauth_mega_remote};
 pub use oauth::{

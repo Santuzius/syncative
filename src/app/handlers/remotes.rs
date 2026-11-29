@@ -173,6 +173,9 @@ impl SyncativeApp {
                 self.add_remote_draft = None;
                 return Task::none();
             }
+            add_remote::Msg::OpenKoofrAppPasswords => {
+                open_in_browser(crate::services::auth::koofr::APP_PASSWORDS)
+            }
             add_remote::Msg::OpenClientIdGuide => {
                 open_in_browser(add_remote::GDRIVE_CLIENT_ID_GUIDE)
             }
@@ -254,6 +257,22 @@ impl SyncativeApp {
                     } else {
                         Box::new(move || {
                             auth::add_filen_remote(&name, &email, &pass, &code, &*repo, &*rclone)
+                        })
+                    }
+                } else if kind.is_koofr() {
+                    if draft.user.trim().is_empty() || draft.pass.trim().is_empty() {
+                        draft.error = Some("E-mail and app password are required.".to_owned());
+                        return Task::none();
+                    }
+                    let (user, pass) = (draft.user.clone(), draft.pass.clone());
+                    if draft.reauth {
+                        Box::new(move || {
+                            auth::reauth_koofr_remote(&name, &user, &pass, &*rclone)?;
+                            found()
+                        })
+                    } else {
+                        Box::new(move || {
+                            auth::add_koofr_remote(&name, &user, &pass, &*repo, &*rclone)
                         })
                     }
                 } else if kind.is_mega() {
@@ -555,11 +574,12 @@ impl SyncativeApp {
                 Some(&field("vendor")),
             );
         }
-        // MEGA, Filen: the account stays; the password and a fresh 2FA code are asked for again.
+        // MEGA, Filen, Koofr: the account stays; the password (and a fresh 2FA code) are asked for again.
         if let Some(user) = self.rclone.config(&name).and_then(|c| {
             let key = match c.get("type").and_then(|v| v.as_str())? {
                 t if t == ProviderKind::Mega.rclone_type() => "user",
                 t if t == ProviderKind::Filen.rclone_type() => "email",
+                t if t == ProviderKind::Koofr.rclone_type() => "user",
                 _ => return None,
             };
             c.get(key).and_then(|v| v.as_str()).map(str::to_owned)

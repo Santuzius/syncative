@@ -50,9 +50,17 @@ None of the four backends implements `ChangeNotify` in rclone (checked in the rc
 
 - rclone's backend: basic auth with e-mail and an app password, `Hashes()` MD5. `SetModTime` returns `ErrorCantSetModTimeWithoutDelete`; with `setmtime` the upload keeps the mtime (`Precision` 1 ms), so a time-only change needs a re-upload.
 - **Change stream:** Koofr's own open-source Vault app (`koofr/vault`, `vault-core/src/eventstream/`) opens `wss://<base>/events?wsauth=true`, sends `{"action":"auth","authorization":"…"}`, then `{"action":"register","mountId":…,"path":…}` per watched path and receives `{"action":"event","listenerId":…,"event":{…}}`. Event types: `fileCreated`, `fileRemoved`, `fileCopied` (`path`, `newPath`), `fileMoved` (`path`, `newPath`), `fileTagsUpdated`, `fileRefreshed` (something changed below `path`), `fileSyncDone`; created/removed events carry the file with `name`, `type`, `modified`, `size`, `hash`. Clients `ping` to keep the connection open.
-- Open: whether the `authorization` value accepts the basic-auth header rclone uses or needs a token (`/token` gives `Token token=…`).
 - No REST "changes since" endpoint was found (Vault's API calls, the go-koofrclient methods).
 - Plan: the fork follows the stream in the background and keeps an in-memory log of changed folder paths with a per-session position, like go-mega's change log; a dropped connection makes older positions unknown, so the next pass lists.
+
+### Koofr: progress (done)
+
+- **Event stream, checked live:** the `auth` message accepts the basic-auth header rclone sends (`Basic base64(e-mail:app password)`); no token is needed. A registration for the root reports changes anywhere below it, with paths relative to the registered path. New, overwritten, trashed, restored and moved files and folders, and a re-upload of the same content, all came as events naming their paths: none made a pass list (no `fileRefreshed` or unknown type). Events can come a few seconds after the change.
+- **Change detection:** `backend/koofr/syncative.go` in the rclone fork follows the stream from the first `ChangesStartToken` on (coder/websocket over rclone's HTTP client) and answers `ChangesSince` from the changes of the current connection; Syncative uses it through the PathLog source like Google Drive.
+- **Hashes:** MD5 (`HashKind::Md5`, `md-5` crate).
+- **Trash:** files only; a trashed folder shows as its files, and restoring a file brings its folders back. `GET /api/v2.1/trash` lists it, `POST /api/v2.1/trash/undelete` with `{"files":[{"mountId","path"}]}` restores, both with the same basic auth.
+- **Sign-in:** *Add remote* offers Koofr (beta) with e-mail and an app password, and a button opening the page that makes one (`src/services/auth/koofr.rs`).
+- **Tested:** the remote checklist steps 1–7 on the desktop test instance, with rclone and the trash API as the other client and the Pixel 4a syncing one folder: all changes applied without listing, except one listing after a restart and after the stream dropped. Not tested: removing the remote, network loss (generic code paths).
 
 ## Jottacloud
 
@@ -63,7 +71,7 @@ None of the four backends implements `ChangeNotify` in rclone (checked in the rc
 ## Common for Koofr and Jottacloud
 
 - Path-based changes fit the existing PathLog source (`ChangesStartToken`, `ChangesSince` in `src/go/rclone/changes/changes.go`, used for Google Drive and Dropbox); the cursor's per-run prefix already makes the first pass after a restart list.
-- No WebSocket library is in the rclone fork's or Syncative's Go modules yet.
+- The rclone fork has a WebSocket library since Koofr: `github.com/coder/websocket`.
 
 ## Test accounts
 

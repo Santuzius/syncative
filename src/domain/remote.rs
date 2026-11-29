@@ -9,6 +9,8 @@ pub enum ProviderKind {
     /// Filen through rclone's backend in Syncative's fork, which also reads and writes the SHA-512 Filen's own apps keep (doc/providers/new-providers.md).
     Filen,
     GDrive,
+    /// Koofr through rclone's backend, with the event stream followed by Syncative's fork (doc/providers/new-providers.md).
+    Koofr,
     /// A folder on this device (rclone's `alias` onto it), e.g. a USB disk or a network share mounted by the system.
     Local,
     /// MEGA through rclone's backend in Syncative's fork, which keeps modification times, fingerprints and versions (doc/providers/mega.md).
@@ -21,10 +23,11 @@ pub enum ProviderKind {
 }
 
 impl ProviderKind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Dropbox,
         Self::Filen,
         Self::GDrive,
+        Self::Koofr,
         Self::Local,
         Self::Mega,
         Self::Nextcloud,
@@ -39,6 +42,7 @@ impl ProviderKind {
             Self::Dropbox => "dropbox",
             Self::Filen => "filen",
             Self::GDrive => "drive",
+            Self::Koofr => "koofr",
             Self::Local => "alias",
             Self::Mega => "mega",
             // Syncative's own Proton backend (src/go/proton/rclonefs).
@@ -86,6 +90,7 @@ impl ProviderKind {
                 | Self::Mega
                 | Self::OwnCloud
                 | Self::Filen
+                | Self::Koofr
         )
     }
 }

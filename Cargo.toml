@@ -51,6 +51,8 @@ icondata = { version = "0.7", default-features = false, features = ["tabler-icon
 # new to the build.
 icondata_core = "0.1"
 libc = "0.2"
+# MD5 of local files, compared with the digest Koofr keeps per file; already a transitive dependency.
+md-5 = "0.11.0"
 # Rasterise tray SVGs to ARGB32 at startup so KDE's symbolic-icon
 # recolour pipeline never touches them — it collapses the
 # Inkscape-era masked paths to a solid black square.
