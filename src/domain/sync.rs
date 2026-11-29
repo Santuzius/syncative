@@ -369,7 +369,7 @@ pub struct ContentHash {
     pub value: String,
 }
 
-/// The hash a provider keeps of each file: SHA-1 on most, a hash of their own on Dropbox, OneDrive and MEGA.
+/// The hash a provider keeps of each file: SHA-1 on most, a hash of their own on Dropbox, OneDrive and MEGA, BLAKE3 or SHA-512 on Filen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HashKind {
     Sha1,
@@ -379,6 +379,10 @@ pub enum HashKind {
     QuickXor,
     /// The content part of MEGA's fingerprint: four CRC32s, over sampled windows of larger files.
     Mega,
+    /// Filen's BLAKE3, which its Go and Rust SDKs write (rclone among them).
+    Blake3,
+    /// Filen's SHA-512, which its TypeScript SDK writes, and so its web, desktop and mobile apps.
+    Sha512,
 }
 
 impl HashKind {
@@ -390,6 +394,16 @@ impl HashKind {
             Self::QuickXor => "quickxor",
             // Not an rclone hash: Syncative's MEGA backend reports it as metadata, as rclone can't compute it while streaming a file.
             Self::Mega => "mega",
+            Self::Blake3 => "blake3",
+            Self::Sha512 => "sha512",
+        }
+    }
+
+    /// The hash to read where a file lacks this one: Filen keeps BLAKE3 or SHA-512 depending on the app that uploaded the file (Syncative writes both).
+    pub fn fallback(self) -> Option<Self> {
+        match self {
+            Self::Blake3 => Some(Self::Sha512),
+            _ => None,
         }
     }
 }

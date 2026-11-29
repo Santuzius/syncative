@@ -3,6 +3,7 @@
 //! - SHA-1: Google Drive, Nextcloud, ownCloud, Proton.
 //! - Dropbox's content hash: the SHA-256 of the SHA-256s of the file's 4 MiB blocks.
 //! - OneDrive's QuickXorHash: the bytes are XORed into a 160-bit value, each byte 11 bits further than the one before, then the length is XORed into the last 64 bits This follows rclone's implementation (backend/onedrive/quickxorhash), whose test vectors the tests use.
+//! - Filen's BLAKE3 or SHA-512, depending on the app that uploaded the file.
 //! - MEGA's fingerprint CRCs ([`super::mega_crc`]): read from sampled windows of the file rather than from all of it.
 
 use std::{fs, io::Read, path::Path};
@@ -58,6 +59,8 @@ enum Hasher {
     Sha1(sha1::Sha1),
     Dropbox(DropboxHasher),
     QuickXor(Box<QuickXorHasher>),
+    Blake3(Box<blake3::Hasher>),
+    Sha512(sha2::Sha512),
 }
 
 impl Hasher {
@@ -66,6 +69,8 @@ impl Hasher {
             HashKind::Sha1 => Self::Sha1(sha1::Sha1::new()),
             HashKind::Dropbox => Self::Dropbox(DropboxHasher::default()),
             HashKind::QuickXor => Self::QuickXor(Box::default()),
+            HashKind::Blake3 => Self::Blake3(Box::default()),
+            HashKind::Sha512 => Self::Sha512(sha2::Sha512::new()),
             HashKind::Mega => unreachable!("of_file reads MEGA's CRCs from windows of the file"),
         }
     }
@@ -75,6 +80,10 @@ impl Hasher {
             Self::Sha1(h) => h.update(bytes),
             Self::Dropbox(h) => h.update(bytes),
             Self::QuickXor(h) => h.update(bytes),
+            Self::Blake3(h) => {
+                h.update(bytes);
+            }
+            Self::Sha512(h) => h.update(bytes),
         }
     }
 
@@ -83,6 +92,8 @@ impl Hasher {
             Self::Sha1(h) => h.finalize().to_vec(),
             Self::Dropbox(h) => h.finish().to_vec(),
             Self::QuickXor(h) => h.finish().to_vec(),
+            Self::Blake3(h) => h.finalize().as_bytes().to_vec(),
+            Self::Sha512(h) => h.finalize().to_vec(),
         }
     }
 }
@@ -251,6 +262,19 @@ mod tests {
         assert_eq!(
             hash(HashKind::Dropbox, &long),
             "1b5cffe5805a2ba74de64ec040248772ea78aed0dfb41bb0d27a9483d24f811c"
+        );
+    }
+
+    #[test]
+    fn filens_hashes_match_their_published_vectors() {
+        // BLAKE3's of the empty input (its spec, test_vectors.json) and SHA-512's of "abc" (FIPS 180-2, appendix C.1).
+        assert_eq!(
+            hash(HashKind::Blake3, b""),
+            "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+        );
+        assert_eq!(
+            hash(HashKind::Sha512, b"abc"),
+            "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
         );
     }
 

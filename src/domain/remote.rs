@@ -6,6 +6,8 @@ pub struct RemoteId(pub i32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ProviderKind {
     Dropbox,
+    /// Filen through rclone's backend in Syncative's fork, which also reads and writes the SHA-512 Filen's own apps keep (doc/providers/new-providers.md).
+    Filen,
     GDrive,
     /// A folder on this device (rclone's `alias` onto it), e.g. a USB disk or a network share mounted by the system.
     Local,
@@ -19,8 +21,9 @@ pub enum ProviderKind {
 }
 
 impl ProviderKind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Dropbox,
+        Self::Filen,
         Self::GDrive,
         Self::Local,
         Self::Mega,
@@ -34,6 +37,7 @@ impl ProviderKind {
     pub const fn rclone_type(self) -> &'static str {
         match self {
             Self::Dropbox => "dropbox",
+            Self::Filen => "filen",
             Self::GDrive => "drive",
             Self::Local => "alias",
             Self::Mega => "mega",
@@ -81,6 +85,7 @@ impl ProviderKind {
                 | Self::Local
                 | Self::Mega
                 | Self::OwnCloud
+                | Self::Filen
         )
     }
 }

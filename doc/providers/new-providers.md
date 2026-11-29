@@ -37,6 +37,15 @@ None of the four backends implements `ChangeNotify` in rclone (checked in the rc
 - **Hashes:** the TypeScript SDK (web, desktop, mobile apps) writes SHA-512 into the metadata field `hash` (`src/cloud/index.ts`); the Go SDK reads and writes only `blake3` (`filen/types/shared_types.go`). Files from Filen's apps therefore have no hash in rclone. Plan: the fork reports both, `sha512` and `blake3`, and writes both on upload; Syncative compares whichever the file has (new `HashKind`s; `blake3` crate 1.8.7 and `sha2` are available).
 - Times: millisecond precision, `SetModTime` supported (`UpdateMeta`).
 
+### Filen: progress (done)
+
+- **Account:** Filen no longer has a free plan (November 2026); an account without a plan has 0 bytes of storage and every upload fails with "Maximum storage reached". The test account has a paid plan.
+- **Event log, checked live:** `POST /v3/user/events` with `{"filter":"all","timestamp":T}` returns the 100 newest events older than Unix second `T`, newest first. Event `id`s are not in time order; each event has its own `uuid`, and file and folder events name their item in `info.uuid` (with `info.parent` on many), fields the TypeScript SDK's types leave out. No event showed up later with an older timestamp.
+- **Change detection:** an item log by UUID, like OneDrive and MEGA (`backend/filen/syncative.go` in the rclone fork, `src/go/rclone/changes/filen.go`). The position is the second of the newest event seen plus the UUIDs of that second's events already seen. Each changed item is looked up as it is now with `/v3/file` and `/v3/dir` (parent, encrypted name, `trash`, `versioned`); trashed, deleted and replaced items count as gone. More than 5000 events since the position, a second with more than 100 events, or a `deleteAll` event make the pass list.
+- **Hashes:** the fork's copy of the Go SDK (`filen-sdk-go`, branch `syncative`) reads and writes SHA-512 in the metadata field `hash` next to `blake3`; rclone's backend reports both. Syncative compares BLAKE3 and falls back to SHA-512 per file (`HashKind::fallback`), so files from Filen's own apps compare too.
+- **Sign-in:** *Add remote* offers Filen (beta) with e-mail, password and an optional 2FA code (`src/services/auth/filen.rs`). The config is created with the backend's `login` state (upstream rclone, cherry-picked into the fork), which signs in and saves the API key.
+- **Tested:** the remote checklist steps 1–7 on the desktop test instance, with the Pixel 4a and the probe tests (see [testing](../development/testing.md)) as the second client: all changes applied without listing; a folder uploaded by the web app (SHA-512 only) was taken as synced by hash without a transfer. Not tested: removing the remote, network loss (generic code paths).
+
 ## Koofr
 
 - rclone's backend: basic auth with e-mail and an app password, `Hashes()` MD5. `SetModTime` returns `ErrorCantSetModTimeWithoutDelete`; with `setmtime` the upload keeps the mtime (`Precision` 1 ms), so a time-only change needs a re-upload.

@@ -546,6 +546,7 @@ mod tests {
                 "Dropbox integration",
                 "OneDrive integration",
                 "MEGA integration",
+                "Filen integration",
                 "Nextcloud integration",
                 "ownCloud integration",
                 "Local folder as a remote",

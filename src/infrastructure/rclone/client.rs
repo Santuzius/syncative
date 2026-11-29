@@ -70,7 +70,7 @@ impl LibrcloneClient {
     }
 }
 
-/// The hash the backend of `remote` keeps of each file, of the kinds the sync compares; SHA-1 where it keeps several (a local folder keeps them all). `None` for a backend without one, or when rclone can't say.
+/// The hash the backend of `remote` keeps of each file, of the kinds the sync compares; SHA-1 where it keeps several (a local folder keeps them all), BLAKE3 on Filen, whose files may have SHA-512 instead ([`HashKind::fallback`]). `None` for a backend without one, or when rclone can't say.
 pub(crate) fn hash_kind(remote: &str, cancel: &Cancel) -> Option<HashKind> {
     let names = rpc::sync::hash_names(remote, cancel).ok()?;
     [
@@ -78,12 +78,14 @@ pub(crate) fn hash_kind(remote: &str, cancel: &Cancel) -> Option<HashKind> {
         HashKind::Dropbox,
         HashKind::QuickXor,
         HashKind::Mega,
+        HashKind::Blake3,
+        HashKind::Sha512,
     ]
     .into_iter()
     .find(|kind| names.iter().any(|name| name == kind.rclone_name()))
 }
 
-/// A file's details from rclone's `operations/stat` with the hash of kind `kind` and metadata.
+/// A file's details from rclone's `operations/stat` with the hash of kind `kind`, or of its fallback where the file lacks it, and metadata.
 pub(crate) fn file_details(item: BackendRemoteItem, kind: Option<HashKind>) -> FileDetails {
     FileDetails {
         size: u64::try_from(item.size).ok(),
@@ -94,18 +96,21 @@ pub(crate) fn file_details(item: BackendRemoteItem, kind: Option<HashKind>) -> F
             .and_then(|t| OffsetDateTime::parse(t, &Rfc3339).ok())
             .unwrap_or(item.mod_time),
         hash: kind.and_then(|kind| {
-            // MEGA's CRCs come as metadata, rclone's hashes by their names.
-            let (found, key) = match kind {
-                HashKind::Mega => (&item.metadata, rpc::MEGA_CRC_KEY),
-                _ => (&item.hashes, kind.rclone_name()),
+            let of = |kind: HashKind| {
+                // MEGA's CRCs come as metadata, rclone's hashes by their names.
+                let (found, key) = match kind {
+                    HashKind::Mega => (&item.metadata, rpc::MEGA_CRC_KEY),
+                    _ => (&item.hashes, kind.rclone_name()),
+                };
+                found
+                    .get(key)
+                    .filter(|h| !h.is_empty())
+                    .map(|h| ContentHash {
+                        kind,
+                        value: h.to_lowercase(),
+                    })
             };
-            found
-                .get(key)
-                .filter(|h| !h.is_empty())
-                .map(|h| ContentHash {
-                    kind,
-                    value: h.to_lowercase(),
-                })
+            of(kind).or_else(|| kind.fallback().and_then(of))
         }),
     }
 }
@@ -526,5 +531,28 @@ mod tests {
                 value: "4a00".to_owned()
             })
         );
+    }
+
+    #[test]
+    fn a_filen_file_without_blake3_gives_its_sha512() {
+        let of = |hashes: &str| {
+            file_details(
+                item(&format!(
+                    r#"{{"IsDir":false,"Path":"a.jpg","Name":"a.jpg","ModTime":"2026-11-20T10:00:00Z","Size":3,"Hashes":{hashes}}}"#
+                )),
+                Some(HashKind::Blake3),
+            )
+            .hash
+            .map(|h| (h.kind, h.value))
+        };
+        assert_eq!(
+            of(r#"{"blake3":"AF13","sha512":"DDAF"}"#),
+            Some((HashKind::Blake3, "af13".to_owned()))
+        );
+        assert_eq!(
+            of(r#"{"blake3":"","sha512":"DDAF"}"#),
+            Some((HashKind::Sha512, "ddaf".to_owned()))
+        );
+        assert_eq!(of(r#"{"blake3":"","sha512":""}"#), None);
     }
 }

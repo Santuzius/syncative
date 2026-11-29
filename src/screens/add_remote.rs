@@ -4,6 +4,7 @@
 //! - Proton Drive — username + password + optional mailbox password and TOTP
 //! - Local folder (beta) — a folder on this device
 //! - MEGA (beta) — e-mail + password + optional 2FA code
+//! - Filen (beta) — e-mail + password + optional 2FA code
 //! - Dropbox / Google Drive / OneDrive — OAuth2 via `rclone authorize`
 //!   (launches the default browser; the user confirms, rclone prints
 //!   the token, we pass it to config/create)
@@ -56,7 +57,7 @@ pub const GDRIVE_CLIENT_ID_GUIDE: &str = "https://rclone.org/drive/#making-your-
 /// Syncative's privacy policy, usable as privacy policy link in the Google consent screen's branding.
 pub const PRIVACY_POLICY: &str = "https://github.com/Santuzius/syncative/blob/main/PRIVACY.md";
 
-/// The backends the auth code can set up, the same kinds a remote has. The picker offers Proton and Google, which the sync algorithm has been exercised against, and Dropbox, OneDrive, MEGA, Nextcloud, ownCloud and a local folder as beta features (see [`OFFERED`]).
+/// The backends the auth code can set up, the same kinds a remote has. The picker offers Proton and Google, which the sync algorithm has been exercised against, and Dropbox, OneDrive, MEGA, Filen, Nextcloud, ownCloud and a local folder as beta features (see [`OFFERED`]).
 pub use crate::domain::remote::ProviderKind;
 
 /// What the add-remote dialog needs to know about a provider.
@@ -97,6 +98,10 @@ impl ProviderKind {
         matches!(self, ProviderKind::Mega)
     }
 
+    pub fn is_filen(self) -> bool {
+        matches!(self, ProviderKind::Filen)
+    }
+
     /// The name in the window, with the beta mark where it applies.
     pub fn label(self) -> String {
         crate::services::preferences::beta::marked(&self.to_string(), self.is_beta())
@@ -116,12 +121,13 @@ impl std::fmt::Display for ProviderOption {
 }
 
 /// Every provider the picker can offer, in its order; the beta ones only with the beta features on.
-const OFFERED: [ProviderKind; 8] = [
+const OFFERED: [ProviderKind; 9] = [
     ProviderKind::ProtonDrive,
     ProviderKind::GDrive,
     ProviderKind::Dropbox,
     ProviderKind::OneDrive,
     ProviderKind::Mega,
+    ProviderKind::Filen,
     ProviderKind::Nextcloud,
     ProviderKind::OwnCloud,
     ProviderKind::Local,
@@ -158,6 +164,7 @@ impl std::fmt::Display for ProviderKind {
             ProviderKind::OneDrive => "OneDrive",
             ProviderKind::Local => "Local",
             ProviderKind::Mega => "MEGA",
+            ProviderKind::Filen => "Filen",
         };
         f.write_str(label)
     }
@@ -169,10 +176,10 @@ pub struct Draft {
     pub provider: Option<ProviderKind>,
     // WebDAV-family:
     pub url: String,
-    // WebDAV, Proton Drive, MEGA:
+    // WebDAV, Proton Drive, MEGA, Filen:
     pub user: String,
     pub pass: String,
-    // Proton Drive, MEGA:
+    // Proton Drive, MEGA, Filen:
     pub totp: String,
     /// The second password of a Proton account in two-password mode.
     pub mailbox_pass: String,
@@ -392,11 +399,23 @@ pub fn view(draft: &Draft, beta: bool) -> Element<'_, Msg> {
                 "With 2FA enabled, Proton eventually expires the session and Syncative can't renew it on its own (the code is single-use). You'll then be asked to sign in again.",
             ));
         }
-        Some(p) if p.is_mega() => {
-            body = body.push(third_party_notice("MEGA"));
+        Some(p) if p.is_mega() || p.is_filen() => {
+            body = body.push(third_party_notice(if p.is_filen() {
+                "Filen"
+            } else {
+                "MEGA"
+            }));
             body = body.push(field(
                 "E-mail",
-                input("example@mega.nz", &draft.user, Msg::UserChanged),
+                input(
+                    if p.is_filen() {
+                        "example@filen.io"
+                    } else {
+                        "example@mega.nz"
+                    },
+                    &draft.user,
+                    Msg::UserChanged,
+                ),
             ));
             body = body.push(field(
                 "Password",

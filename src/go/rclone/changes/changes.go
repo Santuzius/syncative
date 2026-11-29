@@ -50,7 +50,7 @@ type ItemChanges struct {
 	Items  []ItemChange
 }
 
-// ItemLog is what Syncative's Proton backend (syncative/go/proton/rclonefs) offers, and the fork's onedrive and mega backends through onedriveLog and megaLog: a log of items by ID, kept across restarts.
+// ItemLog is what Syncative's Proton backend (syncative/go/proton/rclonefs) offers, and the fork's onedrive, mega and filen backends through onedriveLog, megaLog and filenLog: a log of items by ID, kept across restarts.
 type ItemLog interface {
 	// ChangesRoot returns the ID of folder `dir`; fs.ErrorDirNotFound when it is missing.
 	ChangesRoot(ctx context.Context, dir string) (string, error)
@@ -60,7 +60,7 @@ type ItemLog interface {
 
 // Source is how a backend reports what changed; at most one of Items and Tags is set.
 type Source struct {
-	// Items: a log by ID (OneDrive, Proton, MEGA; MEGA's starts anew with every run); the sync prefers it.
+	// Items: a log by ID (OneDrive, Proton, MEGA, Filen; MEGA's starts anew with every run); the sync prefers it.
 	Items ItemLog
 	// Paths: a log by path (Google Drive, Dropbox; OneDrive and Proton too, which mounts use).
 	Paths PathLog

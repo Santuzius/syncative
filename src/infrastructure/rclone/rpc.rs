@@ -264,7 +264,12 @@ pub mod sync {
                 "opt": {
                     // MEGA's CRCs come with the metadata.
                     "showHash": kind.is_some_and(|kind| kind != HashKind::Mega),
-                    "hashTypes": kind.filter(|kind| *kind != HashKind::Mega).map(HashKind::rclone_name).into_iter().collect::<Vec<_>>(),
+                    "hashTypes": kind
+                        .filter(|kind| *kind != HashKind::Mega)
+                        .into_iter()
+                        .flat_map(|kind| std::iter::once(kind).chain(kind.fallback()))
+                        .map(HashKind::rclone_name)
+                        .collect::<Vec<_>>(),
                     "metadata": true
                 }
             })

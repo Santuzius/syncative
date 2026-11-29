@@ -239,6 +239,23 @@ impl SyncativeApp {
                     } else {
                         Box::new(move || auth::add_local_remote(&name, &folder, &*repo, &*rclone))
                     }
+                } else if kind.is_filen() {
+                    if draft.user.trim().is_empty() || draft.pass.is_empty() {
+                        draft.error = Some("E-mail and password are required.".to_owned());
+                        return Task::none();
+                    }
+                    let (email, pass, code) =
+                        (draft.user.clone(), draft.pass.clone(), draft.totp.clone());
+                    if draft.reauth {
+                        Box::new(move || {
+                            auth::reauth_filen_remote(&name, &email, &pass, &code, &*rclone)?;
+                            found()
+                        })
+                    } else {
+                        Box::new(move || {
+                            auth::add_filen_remote(&name, &email, &pass, &code, &*repo, &*rclone)
+                        })
+                    }
                 } else if kind.is_mega() {
                     if draft.user.trim().is_empty() || draft.pass.is_empty() {
                         draft.error = Some("E-mail and password are required.".to_owned());
@@ -538,15 +555,15 @@ impl SyncativeApp {
                 Some(&field("vendor")),
             );
         }
-        // MEGA: the account stays; the password and a fresh 2FA code are asked for again.
-        if let Some(user) = self
-            .rclone
-            .config(&name)
-            .filter(|c| {
-                c.get("type").and_then(|v| v.as_str()) == Some(ProviderKind::Mega.rclone_type())
-            })
-            .and_then(|c| c.get("user").and_then(|v| v.as_str()).map(str::to_owned))
-        {
+        // MEGA, Filen: the account stays; the password and a fresh 2FA code are asked for again.
+        if let Some(user) = self.rclone.config(&name).and_then(|c| {
+            let key = match c.get("type").and_then(|v| v.as_str())? {
+                t if t == ProviderKind::Mega.rclone_type() => "user",
+                t if t == ProviderKind::Filen.rclone_type() => "email",
+                _ => return None,
+            };
+            c.get(key).and_then(|v| v.as_str()).map(str::to_owned)
+        }) {
             draft.user = user;
         }
         if let Some(folder) = crate::services::auth::local_folder(&*self.rclone, &name) {

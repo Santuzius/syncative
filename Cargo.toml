@@ -26,6 +26,8 @@ crate-type = ["cdylib", "rlib"]
 miniz_oxide = "0.8.9"
 
 [dependencies]
+# BLAKE3 of local files, compared with the one Filen's Go and Rust SDKs keep per file (src/engine/folder/content_hash.rs).
+blake3 = "1.8.7"
 clap = { version = "4.6.1", features = ["derive", "env"] }
 # The CRC32s of MEGA's file fingerprint (src/engine/folder/mega_crc.rs); already a transitive dependency.
 crc32fast = "1.5.0"
