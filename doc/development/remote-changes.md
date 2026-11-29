@@ -29,14 +29,14 @@ A pass asks `syncative::changes_since`, one call for every backend; `SourceOf` i
 | OneDrive | the delta token of the drive's change log and the sync folder's item ID, asked through Syncative's rclone fork (`backend/onedrive/syncative.go`, `src/go/rclone/changes/onedrive.go`) | the changed items with their names, placed by ID: the delta listing gives no paths | kept |
 | MEGA | the position (`sn`) of the account's event stream and the sync folder's node handle, asked through Syncative's rclone and go-mega forks (`backend/mega/syncative.go`, `src/go/rclone/changes/mega.go`) | the changed nodes with their names, placed by handle | one full listing: go-mega fetches the whole tree at sign-in and knows only the positions since |
 | Filen | the second and UUIDs of the newest events seen in the account's event log and the sync folder's UUID, asked through Syncative's rclone fork (`backend/filen/syncative.go`, `src/go/rclone/changes/filen.go`) | the changed items, looked up as they are now and placed by UUID | kept |
-| Koofr | the connection and the number of changes so far of the account's event stream, which Syncative's rclone fork follows in the background from the first pass on (`backend/koofr/syncative.go`) | the folders holding the paths it reported | one full listing: the server keeps nothing for a client, so a position names the connection it was taken on |
+| Koofr, Jottacloud | the connection and the number of changes so far of the account's event stream, which Syncative's rclone fork follows in the background from the first pass on (`backend/koofr/syncative.go`, `backend/jottacloud/syncative.go`, both keeping the log in `lib/eventlog`) | the folders holding the paths it reported | one full listing: the server keeps nothing for a client, so a position names the connection it was taken on |
 | Google Drive, Dropbox | the provider's change-log token, asked once per pass through Syncative's rclone fork | the folders holding the paths it reported (`src/go/rclone/changes/changes.go`) | one full listing: rclone names Drive's changes through the folders its backend has listed in this run |
 | Other rclone backends | none | | every pass lists |
 
 One answer per remote:
 
 - The sync folders of a remote ask one after the other in a pass and share one answer: an answer up to 3 s old stands in for the request (`AnswerReuse` in `src/go/rclone/call.go`). The window is shorter than the shortest interval (5 s), so every pass asks at least once.
-- Proton, OneDrive, MEGA, Filen, Koofr, Google Drive, Dropbox: the change log covers the whole remote, so a quiet pass makes one request for all folders. A folder whose cursor stayed behind gets the kept answers since its cursor.
+- Proton, OneDrive, MEGA, Filen, Koofr, Jottacloud, Google Drive, Dropbox: the change log covers the whole remote, so a quiet pass makes one request for all folders. A folder whose cursor stayed behind gets the kept answers since its cursor.
 - Nextcloud: the server renews the root's ETag with every change below it, also for a change by the owner of a folder shared with the user (tested on Nextcloud 34); ownCloud Classic 10.16 and Infinite Scale 8.2 do the same for changes of the user's own files, Infinite Scale a moment after the change. A pass asks the root's ETag once; a folder whose ETag was read under the root's current ETag skips its own request (`tagGate` in `src/go/rclone/dav/tags.go`). A quiet pass makes one request, a pass with changes one more than without the gate.
 - Every ETag request goes through one HTTP client, so its connection stays open between passes.
 
@@ -64,6 +64,12 @@ Koofr:
 - The stream is the one Koofr's open-source Vault app follows: a WebSocket at `wss://app.koofr.net/events?wsauth=true`, signed in with the same basic-auth header as the HTTP API, registered for the mount's root. Events name paths: created, removed, copied (the new path), moved (both paths); tag updates and sync notices are ignored, and an event that doesn't name what changed (`fileRefreshed`, an unknown type) makes the pass list. The last 4096 changes of a connection are kept.
 - A dropped connection (sleep, network loss) is opened again after a pause of 1 s, doubling up to 1 min; the positions of the old connection are unknown, so the next pass lists once.
 - Events can arrive a few seconds after the change. A change still on its way when a pass asks comes with the next pass.
+
+Jottacloud:
+
+- The stream is the one Jottacloud's own desktop client follows: a WebSocket at `wss://websocket.jottacloud.com/ws/{user}/{access token}`, with the OAuth access token rclone keeps in the config, then `{"SUBSCRIBE":{"PATH":"ALL",…}}` for the whole account. Events name absolute paths (`/{user}/Jotta/Archive/…`), which the fork maps to the remote's: uploads, deletes, restores and new folders name one path, moves both (`FROM`, `TO`), copies the new one. A change to a folder holding the remote's root, or an event of an unknown type below it, makes the pass list.
+- The client sends `{"PING":"Ok"}` every 20 s and the server answers `{"PONG":"ok"}`; a connection without any message for 40 s is opened again. The ping goes out as the exact bytes: the server answered none sent with the trailing newline that `wsjson.Write` adds. Reconnecting works as for Koofr.
+- Twice in testing, the next passes didn't get the event of a delete Syncative itself had made; later tries got it every time. A missed event for Syncative's own change does no harm, and the hourly full listing catches a missed change by another client.
 
 More than 64 folders to fetch, a folder without an ETag, the sync folder itself renamed or gone, or a Proton event that can't be read make the pass list in full.
 

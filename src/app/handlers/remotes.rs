@@ -176,6 +176,9 @@ impl SyncativeApp {
             add_remote::Msg::OpenKoofrAppPasswords => {
                 open_in_browser(crate::services::auth::koofr::APP_PASSWORDS)
             }
+            add_remote::Msg::OpenJottacloudLoginToken => {
+                open_in_browser(crate::services::auth::jottacloud::LOGIN_TOKENS)
+            }
             add_remote::Msg::OpenClientIdGuide => {
                 open_in_browser(add_remote::GDRIVE_CLIENT_ID_GUIDE)
             }
@@ -273,6 +276,22 @@ impl SyncativeApp {
                     } else {
                         Box::new(move || {
                             auth::add_koofr_remote(&name, &user, &pass, &*repo, &*rclone)
+                        })
+                    }
+                } else if kind.is_jottacloud() {
+                    if draft.pass.trim().is_empty() {
+                        draft.error = Some("A personal login token is required.".to_owned());
+                        return Task::none();
+                    }
+                    let token = draft.pass.clone();
+                    if draft.reauth {
+                        Box::new(move || {
+                            auth::reauth_jottacloud_remote(&name, &token, &*rclone)?;
+                            found()
+                        })
+                    } else {
+                        Box::new(move || {
+                            auth::add_jottacloud_remote(&name, &token, &*repo, &*rclone)
                         })
                     }
                 } else if kind.is_mega() {

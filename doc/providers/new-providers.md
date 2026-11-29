@@ -9,7 +9,7 @@ Research from November 2026 for four beta providers. Each must detect remote cha
 | ownCloud | `webdav`, vendor `owncloud` (Classic) or `infinitescale` (oCIS) | folder ETags, renewed up to the root with every change below, as with Nextcloud | Classic: SHA-1 and MD5; Infinite Scale: SHA-1 | kept |
 | Filen | `filen` | the account's persistent event log, `POST /v3/user/events` | BLAKE3 (rclone's Go SDK); Filen's own apps write SHA-512 | kept |
 | Koofr | `koofr` | live WebSocket event stream, `wss://app.koofr.net/events?wsauth=true` | MD5 | one full listing |
-| Jottacloud | `jottacloud` | live WebSocket event stream, `wss://websocket.jottacloud.com/ws/{user}/{token}` | MD5 | one full listing |
+| Jottacloud | `jottacloud` | live WebSocket event stream, `wss://websocket.jottacloud.com/ws/{user}/{access token}` | MD5 | one full listing |
 
 None of the four backends implements `ChangeNotify` in rclone (checked in the rclone fork, branch `syncative`, November 2026).
 
@@ -67,6 +67,15 @@ None of the four backends implements `ChangeNotify` in rclone (checked in the rc
 - rclone's backend: sign-in with a personal login token from the web interface (config state `standard` → `standard_token`, then `choose_device`; default device `Jotta`, mountpoint `Archive`), OAuth tokens kept in the config. `Hashes()` MD5, `Precision` 1 s, `SetModTime` supported.
 - **Change stream:** documented by the open-source crate `akeamc/jotta` (`jotta/src/events.rs`, after ttyridal's "Jotta protocol" wiki): a token from `GET https://jfs.jottacloud.com/rest/token/{user}/createToken`, then `wss://websocket.jottacloud.com/ws/{user}/{token}`, `{"SUBSCRIBE":{"PATH":"ALL","UA":…}}` and `PING`. Server events (`ST` with data `D`): `NEW_UPLOAD`, `DELETE`, `RESTORE`, `MOVE` (with `FROM`, `TO` paths like `/{user}/Jotta/Sync/…`, `md5`, `size`, `modified`), `CREATE_DIR`, `HARD_DELETE_DIR`. Whether it still works in 2026 is to be checked live.
 - Plan: like Koofr; event paths are mapped from `/{user}/{device}/{mountpoint}/…` to the remote's paths.
+
+### Jottacloud: progress (done)
+
+- **Event stream, checked live:** the createToken token is refused (`{"error":"401 - Unauthorized"}`). Jottacloud's own CLI daemon (`jottad`, package `jnote`, found in its binary) connects to `wss://websocket.jottacloud.com/ws/{user}/{OAuth access token}`, and so does the fork, with the access token rclone keeps. `SUBSCRIBE` is answered with `{"SUBSCRIBE":{"PATH":"ALL","LAST_UUID":…}}`, `{"PING":"Ok"}` with `{"PONG":"ok"}`; a ping sent with a trailing newline gets no answer. Event types seen: `NEW_UPLOAD`, `CREATE_DIR`, `DELETE`, `DELETE_DIR`, `MOVE_FILE`, `MOVE_DIR`, `COPY`; paths are absolute, `/{user}/Jotta/Archive/…`.
+- **Change detection:** `backend/jottacloud/syncative.go` in the rclone fork follows the stream like Koofr's backend; both keep the connection's log in the fork's `lib/eventlog`. Syncative uses it through the PathLog source.
+- **Hashes:** MD5, as for Koofr.
+- **Tokens (open):** every refresh gives a new refresh token, which only the runtime config file gets; after a restart Syncative starts from the keyring's copy, the token from sign-in, again. In testing (November 2026) that token was accepted at two refreshes 50 min apart; the refresh token issued at the first was then refused, and after that the sign-in's token too, so the whole sign-in ended. The phone's sign-in had ended before, also with `invalid_grant`. Until it is known which reuse Jottacloud revokes, a refreshed config should be written back to the keyring, and no second client (such as rclone with a copy of the config) may refresh with the same sign-in.
+- **Sign-in:** *Add remote* offers Jottacloud (beta) with a personal login token, and a button opening the page that makes one (`src/services/auth/jottacloud.rs`). The config is created with the backend's `standard_token` state; device and mountpoint stay at their defaults (`Jotta`/`Archive`, the web app's *Archive* section).
+- **Tested:** the remote checklist steps 1–7 on the desktop test instance, with rclone and the web app (restores) as the other client, and the Pixel 4a syncing one folder with changes in both directions: all changes applied without listing, except one listing after each restart. Not tested: removing the remote, network loss (generic code paths).
 
 ## Common for Koofr and Jottacloud
 

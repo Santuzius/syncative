@@ -6,6 +6,7 @@
 //! - MEGA (beta) — e-mail + password + optional 2FA code
 //! - Filen (beta) — e-mail + password + optional 2FA code
 //! - Koofr (beta) — e-mail + app password
+//! - Jottacloud (beta) — a personal login token from Jottacloud's web app
 //! - Dropbox / Google Drive / OneDrive — OAuth2 via `rclone authorize`
 //!   (launches the default browser; the user confirms, rclone prints
 //!   the token, we pass it to config/create)
@@ -50,6 +51,8 @@ pub enum Msg {
     OpenClientIdGuide,
     /// Open the page of Koofr's web app where app passwords are made.
     OpenKoofrAppPasswords,
+    /// Open the page of Jottacloud's web app where personal login tokens are made.
+    OpenJottacloudLoginToken,
     /// Copy Syncative's privacy policy link (for the Google consent screen's branding).
     CopyPrivacyLink,
 }
@@ -60,7 +63,7 @@ pub const GDRIVE_CLIENT_ID_GUIDE: &str = "https://rclone.org/drive/#making-your-
 /// Syncative's privacy policy, usable as privacy policy link in the Google consent screen's branding.
 pub const PRIVACY_POLICY: &str = "https://github.com/Santuzius/syncative/blob/main/PRIVACY.md";
 
-/// The backends the auth code can set up, the same kinds a remote has. The picker offers Proton and Google, which the sync algorithm has been exercised against, and Dropbox, OneDrive, MEGA, Filen, Koofr, Nextcloud, ownCloud and a local folder as beta features (see [`OFFERED`]).
+/// The backends the auth code can set up, the same kinds a remote has. The picker offers Proton and Google, which the sync algorithm has been exercised against, and Dropbox, OneDrive, MEGA, Filen, Koofr, Jottacloud, Nextcloud, ownCloud and a local folder as beta features (see [`OFFERED`]).
 pub use crate::domain::remote::ProviderKind;
 
 /// What the add-remote dialog needs to know about a provider.
@@ -109,6 +112,10 @@ impl ProviderKind {
         matches!(self, ProviderKind::Koofr)
     }
 
+    pub fn is_jottacloud(self) -> bool {
+        matches!(self, ProviderKind::Jottacloud)
+    }
+
     /// The name in the window, with the beta mark where it applies.
     pub fn label(self) -> String {
         crate::services::preferences::beta::marked(&self.to_string(), self.is_beta())
@@ -128,7 +135,7 @@ impl std::fmt::Display for ProviderOption {
 }
 
 /// Every provider the picker can offer, in its order; the beta ones only with the beta features on.
-const OFFERED: [ProviderKind; 10] = [
+const OFFERED: [ProviderKind; 11] = [
     ProviderKind::ProtonDrive,
     ProviderKind::GDrive,
     ProviderKind::Dropbox,
@@ -136,6 +143,7 @@ const OFFERED: [ProviderKind; 10] = [
     ProviderKind::Mega,
     ProviderKind::Filen,
     ProviderKind::Koofr,
+    ProviderKind::Jottacloud,
     ProviderKind::Nextcloud,
     ProviderKind::OwnCloud,
     ProviderKind::Local,
@@ -174,6 +182,7 @@ impl std::fmt::Display for ProviderKind {
             ProviderKind::Mega => "MEGA",
             ProviderKind::Filen => "Filen",
             ProviderKind::Koofr => "Koofr",
+            ProviderKind::Jottacloud => "Jottacloud",
         };
         f.write_str(label)
     }
@@ -455,6 +464,20 @@ pub fn view(draft: &Draft, beta: bool) -> Element<'_, Msg> {
             body = body.push(field(
                 "App password",
                 input("app password", &draft.pass, Msg::PassChanged).secure(true),
+            ));
+        }
+        Some(p) if p.is_jottacloud() => {
+            body = body.push(third_party_notice("Jottacloud"));
+            body = body.push(instruction("Jottacloud signs Syncative in with a personal login token: generate one in the security settings of Jottacloud's web app. Each token works once."));
+            body = body.push(
+                button(text("Generate a login token").size(TEXT))
+                    .padding([6, 14])
+                    .style(theme::button_secondary)
+                    .on_press(Msg::OpenJottacloudLoginToken),
+            );
+            body = body.push(field(
+                "Personal login token",
+                input("login token", &draft.pass, Msg::PassChanged).secure(true),
             ));
         }
         Some(p) if p.needs_own_client_id() => {

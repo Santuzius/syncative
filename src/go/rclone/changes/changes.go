@@ -1,4 +1,4 @@
-// Package changes asks a remote once per sync pass what changed since the previous one, so a pass can skip listing it; the sync folders of a remote share the answer. SourceOf tells how a backend reports changes, for the sync and for mounts (package netdrive) alike: the change logs of Google Drive and Dropbox and Koofr's event stream name paths, those of OneDrive, MEGA and Proton items by ID, and Nextcloud and ownCloud renew a folder's ETag with every change below it (package dav). The change-log calls come from Syncative's rclone fork (github.com/Santuzius/rclone, branch syncative), which exports the one-off query rclone's ChangeNotify otherwise runs on a timer.
+// Package changes asks a remote once per sync pass what changed since the previous one, so a pass can skip listing it; the sync folders of a remote share the answer. SourceOf tells how a backend reports changes, for the sync and for mounts (package netdrive) alike: the change logs of Google Drive and Dropbox and the event streams of Koofr and Jottacloud name paths, those of OneDrive, MEGA and Proton items by ID, and Nextcloud and ownCloud renew a folder's ETag with every change below it (package dav). The change-log calls come from Syncative's rclone fork (github.com/Santuzius/rclone, branch syncative), which exports the one-off query rclone's ChangeNotify otherwise runs on a timer.
 package changes
 
 import (
@@ -17,7 +17,7 @@ import (
 	"github.com/rclone/rclone/fs/cache"
 )
 
-// PathLog is what the fork's drive, dropbox and koofr backends offer, and Syncative's Proton backend for mounts (netdrive/poll.go).
+// PathLog is what the fork's drive, dropbox, koofr and jottacloud backends offer, and Syncative's Proton backend for mounts (netdrive/poll.go).
 type PathLog interface {
 	ChangesStartToken(ctx context.Context) (string, error)
 	ChangesSince(ctx context.Context, notify func(string, fs.EntryType), token string) (string, error)
@@ -62,7 +62,7 @@ type ItemLog interface {
 type Source struct {
 	// Items: a log by ID (OneDrive, Proton, MEGA, Filen; MEGA's starts anew with every run); the sync prefers it.
 	Items ItemLog
-	// Paths: a log by path (Google Drive, Dropbox, Koofr; OneDrive and Proton too, which mounts use).
+	// Paths: a log by path (Google Drive, Dropbox, Koofr, Jottacloud; OneDrive and Proton too, which mounts use).
 	Paths PathLog
 	// Tags: folder ETags (Nextcloud, ownCloud).
 	Tags bool
@@ -241,7 +241,7 @@ func tagChangesSince(ctx context.Context, remote, dir, cursor string) (Changes, 
 	return out, nil
 }
 
-// pathChangesSince is ChangesSince for a log by path (Google Drive, Dropbox, Koofr). Its cursor holds the log's token behind the prefix of the backend that can follow it (cursorPrefix).
+// pathChangesSince is ChangesSince for a log by path (Google Drive, Dropbox, Koofr, Jottacloud). Its cursor holds the log's token behind the prefix of the backend that can follow it (cursorPrefix).
 func pathChangesSince(ctx context.Context, remote string, log PathLog, dir, cursor string) (Changes, error) {
 	prefix := cursorPrefix(remote)
 	token, ours := strings.CutPrefix(cursor, prefix)

@@ -125,7 +125,7 @@ replace github.com/ProtonMail/go-proton-api => ./proton/api
 replace github.com/go-resty/resty/v2 => github.com/ProtonMail/resty/v2 v2.0.0-20250929142426-e3dc6308c80b
 
 // Syncative's fork exports the one-off change-log query of drive, dropbox and onedrive (rclone/changes.go, rclone/onedrive.go) and drive's Untrash (rclone/trashbin.go), drive retries a refused access token after renewing it, and mega keeps modification times, fingerprints and versions and exports the change log of the event stream (rclone/changes/mega.go), and filen reports SHA-512 and exports the event log (rclone/changes/filen.go), and koofr follows the event stream for the change log (rclone/changes/changes.go); see doc/packaging/release.md.
-replace github.com/rclone/rclone => github.com/Santuzius/rclone v1.76.0-syncative.6.0.20261129181018-6f59c3df341b
+replace github.com/rclone/rclone => github.com/Santuzius/rclone v1.76.0-syncative.6.0.20261129215600-f2d528a03a80
 
 // gopenpgp's -proton release needs Proton's build of go-crypto (FlagForward), but rclone asks for upstream v1.5.2, which Go ranks above v1.5.2-proton.
 replace github.com/ProtonMail/go-crypto => github.com/ProtonMail/go-crypto v1.5.2-proton

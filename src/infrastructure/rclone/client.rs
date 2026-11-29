@@ -70,7 +70,7 @@ impl LibrcloneClient {
     }
 }
 
-/// The hash the backend of `remote` keeps of each file, of the kinds the sync compares; SHA-1 where it keeps several (a local folder keeps them all, ownCloud SHA-1 and MD5), MD5 on Koofr, BLAKE3 on Filen, whose files may have SHA-512 instead ([`HashKind::fallback`]). `None` for a backend without one, or when rclone can't say.
+/// The hash the backend of `remote` keeps of each file, of the kinds the sync compares; SHA-1 where it keeps several (a local folder keeps them all, ownCloud SHA-1 and MD5), MD5 on Koofr and Jottacloud, BLAKE3 on Filen, whose files may have SHA-512 instead ([`HashKind::fallback`]). `None` for a backend without one, or when rclone can't say.
 pub(crate) fn hash_kind(remote: &str, cancel: &Cancel) -> Option<HashKind> {
     let names = rpc::sync::hash_names(remote, cancel).ok()?;
     [

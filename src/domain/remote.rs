@@ -9,6 +9,8 @@ pub enum ProviderKind {
     /// Filen through rclone's backend in Syncative's fork, which also reads and writes the SHA-512 Filen's own apps keep (doc/providers/new-providers.md).
     Filen,
     GDrive,
+    /// Jottacloud through rclone's backend, with the event stream followed by Syncative's fork (doc/providers/new-providers.md).
+    Jottacloud,
     /// Koofr through rclone's backend, with the event stream followed by Syncative's fork (doc/providers/new-providers.md).
     Koofr,
     /// A folder on this device (rclone's `alias` onto it), e.g. a USB disk or a network share mounted by the system.
@@ -23,10 +25,11 @@ pub enum ProviderKind {
 }
 
 impl ProviderKind {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Dropbox,
         Self::Filen,
         Self::GDrive,
+        Self::Jottacloud,
         Self::Koofr,
         Self::Local,
         Self::Mega,
@@ -42,6 +45,7 @@ impl ProviderKind {
             Self::Dropbox => "dropbox",
             Self::Filen => "filen",
             Self::GDrive => "drive",
+            Self::Jottacloud => "jottacloud",
             Self::Koofr => "koofr",
             Self::Local => "alias",
             Self::Mega => "mega",
@@ -84,6 +88,7 @@ impl ProviderKind {
         matches!(
             self,
             Self::Dropbox
+                | Self::Jottacloud
                 | Self::Nextcloud
                 | Self::OneDrive
                 | Self::Local

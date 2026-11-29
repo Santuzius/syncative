@@ -548,6 +548,7 @@ mod tests {
                 "MEGA integration",
                 "Filen integration",
                 "Koofr integration",
+                "Jottacloud integration",
                 "Nextcloud integration",
                 "ownCloud integration",
                 "Local folder as a remote",

@@ -4,7 +4,7 @@
 //! - Dropbox's content hash: the SHA-256 of the SHA-256s of the file's 4 MiB blocks.
 //! - OneDrive's QuickXorHash: the bytes are XORed into a 160-bit value, each byte 11 bits further than the one before, then the length is XORed into the last 64 bits This follows rclone's implementation (backend/onedrive/quickxorhash), whose test vectors the tests use.
 //! - Filen's BLAKE3 or SHA-512, depending on the app that uploaded the file.
-//! - MD5: Koofr.
+//! - MD5: Koofr, Jottacloud.
 //! - MEGA's fingerprint CRCs ([`super::mega_crc`]): read from sampled windows of the file rather than from all of it.
 
 use std::{fs, io::Read, path::Path};
