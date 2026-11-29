@@ -38,6 +38,8 @@ For Filen, rclone has no command for the trash: a throwaway Go test in the fork'
 
 For Proton, `src/go/cmd/protonctl` does the same through a saved session: `go build -o temp/protonctl ./cmd/protonctl` in `src/go`, then `protonctl SESSION ls|tree|put|mkdir|trash|mv|restore` (`mv` renames and moves, `restore` takes an item out of the trash). SESSION is a JSON file with the test instance's session, from `secret-tool lookup service "Syncative Keys" username proton-session-<remote>` (see above), read while the instance runs and used only after it stopped, since a token rotation by one signs the other out. Stop the instance, make the changes, start it again: that also covers step 7.
 
+For a new remote type, skip the steps that only run code shared by all providers, such as steps 8 and 9 for a remote without a cache on disk; test them after changes to that shared code.
+
 After each step the local folder and the remote must match, and a second pass must change nothing (no endless uploads, downloads or "Checking for changes" loops).
 
 1. **Own changes:** add, change and delete files and a subfolder locally.

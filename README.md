@@ -34,6 +34,7 @@ Two-way file sync between folders on your Linux computer or Android phone and Go
    - Some providers are also available as beta features 🧪. Check *Preferences* -> *Beta features* to enable them. Currently available as beta:
      - **Dropbox** 🧪: click *Connect* and grant access in your browser
      - **OneDrive** 🧪: click *Connect* and sign in with your Microsoft account in your browser
+     - **MEGA** 🧪: e-mail, password and, if the account uses it, the 2FA code
      - **Nextcloud** 🧪
      - **ownCloud** 🧪: Classic and Infinite Scale; Infinite Scale usually takes an app token in place of the password
      - **Filen** 🧪: e-mail, password and, if the account uses it, the 2FA code
