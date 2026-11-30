@@ -232,9 +232,10 @@ pub fn get() -> Option<&'static Handle> {
     GLOBAL.get()
 }
 
-/// Unmounts the network drives before the app quits: a mount left behind fails every access until unmounted. The one call into the engine that doesn't go through a [`Command`], since the app exits right after without waiting for a running pass, which can't be cancelled.
+/// Unmounts the network drives before the app quits: a mount left behind fails every access until unmounted. The one call into the engine that doesn't go through a [`Command`], since the app exits right after without waiting for a running pass, which can't be cancelled. Also stores a token rclone renewed since the last check.
 pub fn shutdown() {
     network_drive::unmount_all();
+    crate::infrastructure::rclone::client::store_watched_config();
 }
 
 fn spawn(

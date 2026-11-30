@@ -5,13 +5,13 @@
 //! since that's what librclone exposes. Async-ifying is deferred until the
 //! orchestrator moves onto a proper tokio runtime.
 //!
-//! On every call that mutates the rclone config file (`create_config`,
-//! `delete_config`) we re-read the file from disk and stash its full
-//! text into the OS keyring under `Syncative Keys / rclone-config`. That
-//! way the on-disk file becomes a transient, regenerable artefact and
-//! the source of truth lives behind libsecret.
+//! Whenever the rclone config file changes, by `create_config`, `delete_config` or rclone itself renewing a token during a pass, its full text goes into the OS keyring under `Syncative Keys / rclone-config`. That way the on-disk file becomes a transient, regenerable artefact and the source of truth lives behind libsecret.
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::domain::{
@@ -34,6 +34,7 @@ impl LibrcloneClient {
     /// to. After every mutation we read the file back from this path
     /// and sync the contents to the keyring.
     pub fn new(rclone_config_path: PathBuf) -> Self {
+        watch_config(&rclone_config_path);
         Self {
             rclone_config_path: Some(rclone_config_path),
         }
@@ -46,27 +47,59 @@ impl LibrcloneClient {
         }
     }
 
-    /// Push the current on-disk rclone config into the keyring. Logged
-    /// on failure but not propagated — the user-visible operation has
-    /// already succeeded; failing the whole call because the keyring
-    /// is unhappy would just leave them with a broken UI.
+    /// Push the current on-disk rclone config into the keyring.
     fn sync_to_keyring(&self) {
-        let Some(path) = &self.rclone_config_path else {
-            return;
-        };
-        let body = match std::fs::read_to_string(path) {
-            Ok(body) => body,
-            Err(err) => {
-                eprintln!(
-                    "syncative: rclone config keyring sync skipped — couldn't read {}: {err}",
-                    path.display(),
-                );
-                return;
-            }
-        };
-        if let Err(err) = secrets::store(secrets::RCLONE_ACCOUNT, &body) {
-            eprintln!("syncative: rclone config keyring sync failed: {err}");
+        if let Some(path) = &self.rclone_config_path {
+            store_config(path);
         }
+    }
+}
+
+/// The text of the rclone config file as the keyring last got it, or as the file was when [`watch_config`] took it.
+static KEYRING_COPY: Mutex<Option<String>> = Mutex::new(None);
+
+/// The config file [`store_watched_config`] keeps in the keyring.
+static WATCHED_CONFIG: OnceLock<PathBuf> = OnceLock::new();
+
+/// Have [`store_watched_config`] keep the keyring's copy of the config file at `path` current. The file as it is now counts as stored, so a start whose keyring read failed doesn't overwrite the keyring with what it found.
+fn watch_config(path: &Path) {
+    if WATCHED_CONFIG.set(path.to_owned()).is_ok() {
+        *keyring_copy() = std::fs::read_to_string(path).ok();
+    }
+}
+
+/// Store the config file in the keyring if it changed since [`KEYRING_COPY`]. rclone rewrites the file itself when it renews an OAuth token, and some providers (Jottacloud) hand out a new refresh token each time and soon stop taking the old one: the keyring's copy would sign the remote out at the next start. The engine calls this after every pass, where rclone renews tokens, and before the app quits; reading the small file wakes nothing up between passes.
+pub fn store_watched_config() {
+    if let Some(path) = WATCHED_CONFIG.get() {
+        store_config(path);
+    }
+}
+
+fn keyring_copy() -> std::sync::MutexGuard<'static, Option<String>> {
+    KEYRING_COPY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Store the config file at `path` in the keyring unless the keyring already has this text. Logged on failure but not propagated: the user-visible operation has already succeeded, and failing it because the keyring is unhappy would just leave them with a broken UI. A failed store is tried again after the next pass.
+fn store_config(path: &Path) {
+    let body = match std::fs::read_to_string(path) {
+        Ok(body) => body,
+        Err(err) => {
+            eprintln!(
+                "syncative: rclone config keyring sync skipped — couldn't read {}: {err}",
+                path.display(),
+            );
+            return;
+        }
+    };
+    let mut copy = keyring_copy();
+    if copy.as_deref() == Some(body.as_str()) {
+        return;
+    }
+    match secrets::store(secrets::RCLONE_ACCOUNT, &body) {
+        Ok(()) => *copy = Some(body),
+        Err(err) => eprintln!("syncative: rclone config keyring sync failed: {err}"),
     }
 }
 

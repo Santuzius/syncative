@@ -142,6 +142,8 @@ impl Pass {
                     Outcome::Aborted => any_error = true,
                 }
             }
+            // rclone renews OAuth tokens while it works on the remote; the keyring needs the newest one for the next start.
+            crate::infrastructure::rclone::client::store_watched_config();
             let verdict = if any_degraded {
                 PassVerdict::Degraded
             } else if !synced.is_empty() {
