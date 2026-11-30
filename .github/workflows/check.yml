@@ -1,8 +1,11 @@
-# Checks every pull request into develop on GitHub's runners: the Nix source build (which runs cargo test), go test and the Android build. For Dependabot's pull requests it first puts the new vendorHash into nix/package.nix when go.sum changed, and merges them afterwards if every update in them is safe by its version number (doc/development/dependencies.md).
+# Checks every pull request into develop and every push to it on GitHub's runners: the Nix source build (which runs cargo test), go test and the Android build. For Dependabot's pull requests it first puts the new vendorHash into nix/package.nix when go.sum changed, and merges them afterwards if every update in them is safe by its version number (doc/development/dependencies.md).
 name: Check
 
 on:
   pull_request:
+    branches: [develop]
+  # On develop it fills the Android job's caches, which pull requests into develop can restore but not save.
+  push:
     branches: [develop]
   # By hand on a branch, e.g. to debug a job without a pull request.
   workflow_dispatch:
@@ -11,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.event.pull_request.number }}
+  group: check-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -89,8 +92,24 @@ jobs:
       - uses: cachix/install-nix-action@v32
       - name: Pin <nixpkgs> to the flake's nixpkgs
         run: echo "NIX_PATH=nixpkgs=https://github.com/NixOS/nixpkgs/archive/$(jq -r .nodes.nixpkgs.locked.rev flake.lock).tar.gz" >> "$GITHUB_ENV"
+      # The Nix store keeps the Android SDK, which Nix builds on every run because it is unfree; garbage collection before saving leaves what temp/android-sdk keeps (scripts/android-dev.sh).
+      - uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: android-nix-${{ hashFiles('android/shell.nix', 'flake.lock') }}
+          restore-prefixes-first-match: android-nix-
+          save: ${{ github.ref == 'refs/heads/develop' }}
+          gc-max-store-size-linux: 0
       - name: Rust target
         run: rustup target add aarch64-linux-android
+      # Compiled crates (without this repository's own), the Go build and module caches and Gradle's downloads.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('src/go/go.sum', 'android/**/*.gradle*') }}
+          cache-directories: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.gradle/caches
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       # The runner's variables point at its own SDK, removed above; the script takes android/shell.nix's.
       - name: Build the debug APK
         run: env -u ANDROID_HOME -u ANDROID_SDK_ROOT -u ANDROID_NDK -u ANDROID_NDK_HOME -u ANDROID_NDK_ROOT -u ANDROID_NDK_LATEST_HOME BUILD_ONLY=1 scripts/android-dev.sh

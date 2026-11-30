@@ -7,7 +7,7 @@ Dependabot (`.github/dependabot.yml`) looks for updates and opens pull requests 
 
 ## Checks and merging
 
-`.github/workflows/check.yml` runs on GitHub's runners for every pull request into `develop`, Dependabot's and anyone else's:
+`.github/workflows/check.yml` runs on GitHub's runners for every pull request into `develop`, Dependabot's and anyone else's, for every push to `develop`, and by hand on any branch (Actions → Check → Run workflow):
 
 1. **vendorHash** (Dependabot only): if `src/go/go.sum` changed, it builds once with `lib.fakeHash`, puts the hash the build names into `nix/package.nix`, and pushes that commit onto the pull request.
 2. **Build and tests:** `nix build .#syncative-source`, which also runs `cargo test`, `go test ./...` in `src/go`, and the Android debug APK for arm64 (`BUILD_ONLY=1 scripts/android-dev.sh`), the only build that compiles the Android-only crates such as `jni` and the Kotlin side.
@@ -17,5 +17,7 @@ Dependabot (`.github/dependabot.yml`) looks for updates and opens pull requests 
    - a flake input moving to a newer commit, which has no version number; the build has to pass
 
    A major update, a minor update below 1.0 (`0.13 → 0.14`, where semver allows breaking changes), a pre-release or an update without readable details stays open for review.
+
+The Android job keeps the Nix store with the SDK, the compiled crates, the Go build cache and Gradle's downloads in the GitHub Actions cache, so a pull request rebuilds only what it changed. Only runs on `develop` save these caches, because a cache saved by a pull request is visible to that pull request alone; GitHub deletes caches unused for 7 days and the oldest ones beyond 10 GB per repository.
 
 The tests don't cover the providers, the GUI or Android at run time, so an update that passed can still break something. It reaches users only with a release: test `develop` before releasing, and `git revert` the squashed commit of an update that broke it.
