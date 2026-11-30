@@ -89,8 +89,9 @@ jobs:
         run: echo "NIX_PATH=nixpkgs=https://github.com/NixOS/nixpkgs/archive/$(jq -r .nodes.nixpkgs.locked.rev flake.lock).tar.gz" >> "$GITHUB_ENV"
       - name: Rust target
         run: rustup target add aarch64-linux-android
+      # The runner's variables point at its own SDK, removed above; the script takes android/shell.nix's.
       - name: Build the debug APK
-        run: BUILD_ONLY=1 scripts/android-dev.sh
+        run: env -u ANDROID_HOME -u ANDROID_SDK_ROOT -u ANDROID_NDK -u ANDROID_NDK_HOME -u ANDROID_NDK_ROOT -u ANDROID_NDK_LATEST_HOME BUILD_ONLY=1 scripts/android-dev.sh
 
   merge:
     needs: [vendor-hash, nix, go, android]
