@@ -2,16 +2,18 @@
   description = "Syncative — GUI file synchronization client for Google Drive and Proton Drive";
 
   inputs.nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+  # Builds the source package in two steps, the dependencies and the program, so the dependencies are compiled once per Cargo.lock.
+  inputs.crane.url = "github:ipetkov/crane";
 
   outputs =
-    { self, nixpkgs }:
+    { self, nixpkgs, crane }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
 
       # x86_64 gets the released program (nix/package-bin.nix), so nothing is compiled; `syncative-source` builds it from this checkout. Other systems have no released program and always build.
       syncativeFor = pkgs: if pkgs.stdenv.hostPlatform.system == "x86_64-linux" then pkgs.callPackage ./nix/package-bin.nix { } else sourceFor pkgs;
-      sourceFor = pkgs: pkgs.callPackage ./nix/package.nix { src = self; };
+      sourceFor = pkgs: pkgs.callPackage ./nix/package.nix { src = self; craneLib = crane.mkLib pkgs; };
     in
     {
       packages = forAllSystems (pkgs: rec {

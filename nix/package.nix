@@ -2,7 +2,7 @@
 {
   lib,
   pkgs,
-  rustPlatform,
+  craneLib,
   buildGoModule,
   fetchFromGitHub,
   runCommand,
@@ -44,6 +44,34 @@ let
       vendorHash = "sha256-jEeHFl5EkMPW/9vh5feI4cI9Yfp07YRzkG6n4TN8dwA=";
     }).goModules;
 
+  # Shared by the dependency build and the package, so the package can reuse the dependencies' target directory.
+  commonArgs = {
+    pname = "syncative";
+    inherit version;
+    # Git dependencies (the iced, iced_android and android-activity forks) are fetched by the commit in Cargo.lock.
+    cargoVendorDir = craneLib.vendorCargoDeps { cargoLock = ../Cargo.lock; };
+
+    # Some dependencies use unstable rustc features gated behind RUSTC_BOOTSTRAP. libsqlite3-sys links nixpkgs' SQLite instead of compiling its bundled copy.
+    env = {
+      RUSTC_BOOTSTRAP = 1;
+      LIBSQLITE3_SYS_USE_PKG_CONFIG = 1;
+    };
+
+    # Nix brings its own Rust toolchain.
+    nativeBuildInputs = builtins.filter (p: !(builtins.elem (p.pname or "") [ "rustc" "cargo" ])) shell.nativeBuildInputs;
+    buildInputs = shell.buildInputs ++ [ pkgs.sqlite ];
+  };
+
+  # Every crate this workspace depends on, compiled once per Cargo.lock: its source holds only the manifests and build scripts, which crane replaces with empty stand-ins, so editing the code doesn't rebuild it. The check workflow caches it between runs.
+  cargoArtifacts = craneLib.buildDepsOnly (commonArgs // {
+    src = lib.fileset.toSource {
+      root = ../.;
+      fileset = lib.fileset.unions [ ../Cargo.toml ../Cargo.lock ../build.rs ../src/go/Cargo.toml ../src/go/build.rs ];
+    };
+    # Only `cargo build` and the test build are needed; `cargo check` would compile everything a third time.
+    cargoCheckCommand = "true";
+  });
+
   desktopItem = makeDesktopItem {
     name = "syncative";
     desktopName = "Syncative";
@@ -56,31 +84,14 @@ let
     startupWMClass = "syncative";
   };
 in
-rustPlatform.buildRustPackage {
-  pname = "syncative";
-  inherit version;
+craneLib.buildPackage (commonArgs // {
+  inherit cargoArtifacts;
   src = fullSrc;
 
-  cargoLock = {
-    lockFile = ../Cargo.lock;
-    # Git dependencies (the iced, iced_android and android-activity forks). After moving one to another commit, set its hash to lib.fakeHash, build, and copy the hash from the error.
-    outputHashes = {
-      "android-activity-0.6.1" = "sha256-3sn3y2ZDOt1GNH4mniv0vi18L089btGHt++/wLyQ3mw=";
-      "iced-0.14.1" = "sha256-oZlegbqfAqV2IlOLTUjVuuHLFz1xvlLkIPGTqJXwYkc=";
-      "iced_android-0.1.2" = "sha256-rZe7v53wk5gE7CgXzn6a/tad4DrP/dHo6OnDBipFYqs=";
-    };
-  };
-
-  # Some dependencies use unstable rustc features gated behind RUSTC_BOOTSTRAP.
-  env.RUSTC_BOOTSTRAP = 1;
-
-  # buildRustPackage brings its own Rust toolchain.
-  nativeBuildInputs = builtins.filter (p: !(builtins.elem (p.pname or "") [ "rustc" "cargo" ])) shell.nativeBuildInputs ++ [
+  nativeBuildInputs = commonArgs.nativeBuildInputs ++ [
     makeWrapper
     copyDesktopItems
   ];
-  # nixpkgs' cargo setup hook sets LIBSQLITE3_SYS_USE_PKG_CONFIG=1, so libsqlite3-sys links the system SQLite instead of its bundled copy.
-  buildInputs = shell.buildInputs ++ [ pkgs.sqlite ];
 
   preBuild = ''
     cp -r --no-preserve=mode ${goModules} src/go/vendor
@@ -89,9 +100,12 @@ rustPlatform.buildRustPackage {
 
   desktopItems = [ desktopItem ];
 
+  # For the check workflow, which keeps it in its cache.
+  passthru = { inherit cargoArtifacts; };
+
   # The cdylib is the Android app's library and of no use here.
   postInstall = ''
-    rm -r $out/lib
+    rm -rf $out/lib
     install -Dm 644 assets/syncative-icon.svg $out/share/icons/hicolor/scalable/apps/syncative-icon.svg
   '';
 
@@ -108,4 +122,4 @@ rustPlatform.buildRustPackage {
     mainProgram = "syncative";
     platforms = lib.platforms.linux;
   };
-}
+})

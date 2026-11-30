@@ -61,8 +61,19 @@ jobs:
         with:
           ref: ${{ needs.vendor-hash.outputs.sha || github.sha }}
       - uses: cachix/install-nix-action@v32
+      # The compiled dependencies (cargoArtifacts in nix/package.nix), keyed by their derivation, which changes only with Cargo.lock, the manifests, nixpkgs or how they are built; garbage collection before saving leaves only them.
+      - name: Name the dependencies' derivation
+        id: deps
+        run: echo "drv=$(nix eval --raw .#syncative-source.cargoArtifacts.drvPath | sed 's|/nix/store/\([a-z0-9]*\)-.*|\1|')" >> "$GITHUB_OUTPUT"
+      - uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-deps-${{ steps.deps.outputs.drv }}
+          save: ${{ github.ref == 'refs/heads/develop' }}
+          gc-max-store-size-linux: 0
       - name: Build from source and run the Rust tests
-        run: nix build -L .#syncative-source
+        run: |
+          nix build -L --no-link .#syncative-source
+          nix build --out-link cargo-deps .#syncative-source.cargoArtifacts
 
   go:
     needs: vendor-hash
@@ -91,11 +102,15 @@ jobs:
           submodules: true
       - uses: cachix/install-nix-action@v32
       - name: Pin <nixpkgs> to the flake's nixpkgs
-        run: echo "NIX_PATH=nixpkgs=https://github.com/NixOS/nixpkgs/archive/$(jq -r .nodes.nixpkgs.locked.rev flake.lock).tar.gz" >> "$GITHUB_ENV"
+        id: nixpkgs
+        run: |
+          rev="$(jq -r .nodes.nixpkgs.locked.rev flake.lock)"
+          echo "NIX_PATH=nixpkgs=https://github.com/NixOS/nixpkgs/archive/$rev.tar.gz" >> "$GITHUB_ENV"
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
       # The Nix store keeps the Android SDK, which Nix builds on every run because it is unfree; garbage collection before saving leaves what temp/android-sdk keeps (scripts/android-dev.sh).
       - uses: nix-community/cache-nix-action@v7
         with:
-          primary-key: android-nix-${{ hashFiles('android/shell.nix', 'flake.lock') }}
+          primary-key: android-nix-${{ steps.nixpkgs.outputs.rev }}-${{ hashFiles('android/shell.nix') }}
           restore-prefixes-first-match: android-nix-
           save: ${{ github.ref == 'refs/heads/develop' }}
           gc-max-store-size-linux: 0

@@ -18,6 +18,6 @@ Dependabot (`.github/dependabot.yml`) looks for updates and opens pull requests 
 
    A major update, a minor update below 1.0 (`0.13 → 0.14`, where semver allows breaking changes), a pre-release or an update without readable details stays open for review.
 
-The Android job keeps the Nix store with the SDK, the compiled crates, the Go build cache and Gradle's downloads in the GitHub Actions cache, so a pull request rebuilds only what it changed. Only runs on `develop` save these caches, because a cache saved by a pull request is visible to that pull request alone; GitHub deletes caches unused for 7 days and the oldest ones beyond 10 GB per repository.
+Both build jobs keep what they compiled in the GitHub Actions cache, so a pull request rebuilds only what it changed: the Nix job the dependencies, which `nix/package.nix` builds as a package of their own (`cargoArtifacts`, with [crane](https://github.com/ipetkov/crane)) that changes only with `Cargo.lock`, the manifests or nixpkgs; the Android job the Nix store with the SDK, the compiled crates, the Go build cache and Gradle's downloads. Only runs on `develop` save these caches, because a cache saved by a pull request is visible to that pull request alone; GitHub deletes caches unused for 7 days and the oldest ones beyond 10 GB per repository.
 
 The tests don't cover the providers, the GUI or Android at run time, so an update that passed can still break something. It reaches users only with a release: test `develop` before releasing, and `git revert` the squashed commit of an update that broke it.
