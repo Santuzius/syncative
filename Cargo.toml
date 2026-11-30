@@ -23,7 +23,7 @@ crate-type = ["cdylib", "rlib"]
 
 [build-dependencies]
 # Packs assets/licenses.json into the binary at about a sixth of its size.
-miniz_oxide = "0.8.9"
+miniz_oxide = "0.9.1"
 
 [dependencies]
 # BLAKE3 of local files, compared with the one Filen's Go and Rust SDKs keep per file (src/engine/folder/content_hash.rs).
@@ -63,7 +63,7 @@ resvg = { version = "0.50", default-features = false }
 syncative-go = { path = "src/go" }
 sea-orm = { version = "2.0.4", features = ["sqlx-sqlite", "runtime-tokio-rustls", "macros"] }
 # Unpacks the open source licenses for About, which build.rs packs; already a transitive dependency (PNG decoding).
-miniz_oxide = "0.8.9"
+miniz_oxide = "0.9.1"
 # Without the default `cli` feature: Syncative runs its migrations itself and never needs the command-line tool.
 sea-orm-migration = { version = "2.0.4", default-features = false }
 serde = { version = "1.0.228", features = ["derive"] }
