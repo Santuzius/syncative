@@ -22,7 +22,7 @@ export LIBCLANG_PATH="$libclang"
 export "BINDGEN_EXTRA_CLANG_ARGS_${triple//-/_}=--sysroot=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
 # The dev shell's mold flags are for the desktop linker only.
 if ! env -u RUSTFLAGS -u BINDGEN_EXTRA_CLANG_ARGS PATH="$HOME/.cargo/bin:$go_bin:$PATH" nix shell nixpkgs#cargo-ndk -c cargo ndk --platform 26 -t "$abi" -o app/src/main/jniLibs --manifest-path "$REPO/Cargo.toml" build --lib --release > "$log" 2>&1; then
-  grep -E '^error' -A14 "$log" | head -80; exit 1
+  sed -n '/^error/,$p' "$log" | grep -v '^  cargo:' | head -80; exit 1
 fi
 # The Go part is a shared library on Android (see src/go/build.rs); cargo-ndk only copies the cdylib.
 go_so="$(find "$REPO/target/$triple/release/build" -name libsyncative_go.so -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2)"
