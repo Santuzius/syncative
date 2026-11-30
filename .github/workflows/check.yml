@@ -4,6 +4,8 @@ name: Check
 on:
   pull_request:
     branches: [develop]
+  # By hand on a branch, e.g. to debug a job without a pull request.
+  workflow_dispatch:
 
 permissions:
   contents: read
