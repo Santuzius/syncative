@@ -41,7 +41,7 @@ let
       inherit version;
       src = fullSrc;
       modRoot = "src/go";
-      vendorHash = "sha256-NEPNgN95CbL5eGfadl322nlaVMvcsjN+/SHaZ/0t2TU=";
+      vendorHash = "sha256-jEeHFl5EkMPW/9vh5feI4cI9Yfp07YRzkG6n4TN8dwA=";
     }).goModules;
 
   desktopItem = makeDesktopItem {
