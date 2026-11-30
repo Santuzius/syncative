@@ -3,6 +3,7 @@
 #   scripts/android-dev.sh            build, install, start
 #   ABI=x86_64 scripts/android-dev.sh for the emulator
 #   LIB_ONLY=1 scripts/android-dev.sh only builds the native libraries
+#   BUILD_ONLY=1 scripts/android-dev.sh builds the APK without a phone (the Android check in .github/workflows/check.yml)
 # The APK is the debug variant (with optimised native libraries), so `adb shell run-as io.github.santuzius.syncative` can reach the app's files.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -27,7 +28,12 @@ fi
 go_so="$(find "$REPO/target/$triple/release/build" -name libsyncative_go.so -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2)"
 cp "$go_so" "app/src/main/jniLibs/$abi/"
 [ -n "${LIB_ONLY:-}" ] && exit 0
-nix-shell shell.nix --run 'gradle --quiet assembleDebug' 2>&1 | grep -v 'making symlink' || true
+gradle_log="$REPO/temp/android-gradle.log"
+if ! nix-shell shell.nix --run 'gradle --quiet assembleDebug' > "$gradle_log" 2>&1; then
+  grep -v 'making symlink' "$gradle_log" | tail -60; exit 1
+fi
+grep -v 'making symlink' "$gradle_log" || true
+[ -n "${BUILD_ONLY:-}" ] && exit 0
 adb ${SERIAL:+-s $SERIAL} install -r app/build/outputs/apk/debug/app-debug.apk >/dev/null
 adb ${SERIAL:+-s $SERIAL} logcat -c
 adb ${SERIAL:+-s $SERIAL} shell am start -n io.github.santuzius.syncative/.SyncativeActivity >/dev/null

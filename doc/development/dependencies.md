@@ -10,8 +10,8 @@ Dependabot (`.github/dependabot.yml`) looks for updates and opens pull requests 
 `.github/workflows/check.yml` runs on GitHub's runners for every pull request into `develop`, Dependabot's and anyone else's:
 
 1. **vendorHash** (Dependabot only): if `src/go/go.sum` changed, it builds once with `lib.fakeHash`, puts the hash the build names into `nix/package.nix`, and pushes that commit onto the pull request.
-2. **Build and tests:** `nix build .#syncative-source`, which also runs `cargo test`, and `go test ./...` in `src/go`.
-3. **Merge** (Dependabot only, after both pass): squashed into `develop` if every update in the pull request is safe by its version number:
+2. **Build and tests:** `nix build .#syncative-source`, which also runs `cargo test`, `go test ./...` in `src/go`, and the Android debug APK for arm64 (`BUILD_ONLY=1 scripts/android-dev.sh`), the only build that compiles the Android-only crates such as `jni` and the Kotlin side.
+3. **Merge** (Dependabot only, after all three pass): squashed into `develop` if every update in the pull request is safe by its version number:
    - a patch update (`1.4.2 → 1.4.3`, `0.13.1 → 0.13.2`)
    - a minor update from 1.0 on (`1.4.2 → 1.5.0`), which semver keeps compatible
    - a flake input moving to a newer commit, which has no version number; the build has to pass
