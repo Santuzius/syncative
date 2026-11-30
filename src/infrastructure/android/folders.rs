@@ -4,7 +4,9 @@ use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 use jni::{
-    JNIEnv,
+    EnvUnowned,
+    errors::LogErrorAndDefault,
+    jni_sig, jni_str,
     objects::{JClass, JString},
 };
 
@@ -20,7 +22,8 @@ pub fn pick() -> Option<String> {
 
     let started = with_context(|env, context| {
         let class = bridge(env, context)?;
-        env.call_static_method(class, "pickFolder", "()Z", &[])?.z()
+        env.call_static_method(class, jni_str!("pickFolder"), jni_sig!("()Z"), &[])?
+            .z()
     });
     if started != Some(true) {
         return None;
@@ -33,16 +36,19 @@ pub fn pick() -> Option<String> {
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_santuzius_syncative_Bridge_nativeFolderPicked(
-    mut env: JNIEnv,
-    _: JClass,
-    path: JString,
+extern "system" fn Java_io_github_santuzius_syncative_Bridge_nativeFolderPicked<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    path: JString<'local>,
 ) {
-    let path = if path.is_null() {
-        None
-    } else {
-        env.get_string(&path).ok().map(String::from)
-    };
+    let path = env
+        .with_env(|env| -> jni::errors::Result<_> {
+            if path.is_null() {
+                return Ok(None);
+            }
+            Ok(Some(path.try_to_string(env)?))
+        })
+        .resolve::<LogErrorAndDefault>();
     if let Some(sender) = ANSWER.lock().ok().and_then(|mut answer| answer.take()) {
         let _ = sender.send(path);
     }

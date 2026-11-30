@@ -2,7 +2,11 @@
 
 use std::path::PathBuf;
 
-use jni::objects::{JByteArray, JValue};
+use jni::{
+    jni_sig,
+    objects::{JByteArray, JValue},
+    strings::JNIString,
+};
 
 use super::{bridge, with_context};
 
@@ -55,12 +59,18 @@ fn crypt(method: &str, input: &[u8]) -> Option<Vec<u8>> {
         let class = bridge(env, context)?;
         let input = env.byte_array_from_slice(input)?;
         let output = env
-            .call_static_method(class, method, "([B)[B", &[JValue::Object(&input)])?
+            .call_static_method(
+                class,
+                JNIString::from(method),
+                jni_sig!("([B)[B"),
+                &[JValue::Object(&input)],
+            )?
             .l()?;
         if output.is_null() {
             return Ok(None);
         }
-        Ok(Some(env.convert_byte_array(JByteArray::from(output))?))
+        let output = env.cast_local::<JByteArray>(output)?;
+        Ok(Some(env.convert_byte_array(&output)?))
     })
     .flatten()
 }

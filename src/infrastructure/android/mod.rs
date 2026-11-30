@@ -11,22 +11,21 @@ pub mod share;
 use std::sync::OnceLock;
 
 use jni::{
-    JNIEnv, JavaVM,
-    objects::{GlobalRef, JClass, JObject, JValue},
+    Env, EnvUnowned, JavaVM,
+    errors::LogErrorAndDefault,
+    jni_sig, jni_str,
+    objects::{Global, JClass, JObject, JValue, LoaderContext},
 };
 
-/// The Java class with Syncative's static helpers.
-const BRIDGE: &str = "io.github.santuzius.syncative.Bridge";
-
 /// The process's Java VM and its Application, from [`SyncativeApplication.nativeInit`](Java_io_github_santuzius_syncative_SyncativeApplication_nativeInit).
-static CONTEXT: OnceLock<(JavaVM, GlobalRef)> = OnceLock::new();
+static CONTEXT: OnceLock<(JavaVM, Global<JObject<'static>>)> = OnceLock::new();
 
 /// Called by `SyncativeApplication.onCreate`, first thing in every process, after it has pointed the XDG and temp directories at the app's private storage (from Java, so the Go runtime sees them too).
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_santuzius_syncative_SyncativeApplication_nativeInit(
-    env: JNIEnv,
-    _: JClass,
-    application: JObject,
+extern "system" fn Java_io_github_santuzius_syncative_SyncativeApplication_nativeInit<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    application: JObject<'local>,
 ) {
     // sqlx logs every query and wgpu its whole adapter at info level.
     let filter = android_logger::FilterBuilder::new()
@@ -39,18 +38,19 @@ extern "system" fn Java_io_github_santuzius_syncative_SyncativeApplication_nativ
             .with_filter(filter),
     );
     std::panic::set_hook(Box::new(|info| log::error!("{info}")));
-    match (env.get_java_vm(), env.new_global_ref(application)) {
-        (Ok(vm), Ok(application)) => {
-            let _ = CONTEXT.set((vm, application));
-        }
-        _ => log::error!("no Java VM or Application"),
-    }
+    env.with_env(|env| -> jni::errors::Result<()> {
+        let vm = env.get_java_vm()?;
+        let application = env.new_global_ref(&application)?;
+        let _ = CONTEXT.set((vm, application));
+        Ok(())
+    })
+    .resolve::<LogErrorAndDefault>();
 }
 
 /// Called by `Bridge.watchNetwork` in every process when the default network switches: connections opened over the old one may hang without ever failing.
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_santuzius_syncative_Bridge_nativeNetworkChanged(
-    _: JNIEnv,
+    _: EnvUnowned,
     _: JClass,
 ) {
     log::info!("network changed");
@@ -63,8 +63,8 @@ pub fn ignores_battery_optimizations() -> bool {
         let class = bridge(env, context)?;
         env.call_static_method(
             class,
-            "ignoresBatteryOptimizations",
-            "(Landroid/content/Context;)Z",
+            jni_str!("ignoresBatteryOptimizations"),
+            jni_sig!("(Landroid/content/Context;)Z"),
             &[JValue::Object(context)],
         )?
         .z()
@@ -78,8 +78,8 @@ pub fn ask_to_ignore_battery_optimizations() {
         let class = bridge(env, context)?;
         env.call_static_method(
             class,
-            "askToIgnoreBatteryOptimizations",
-            "(Landroid/content/Context;)V",
+            jni_str!("askToIgnoreBatteryOptimizations"),
+            jni_sig!("(Landroid/content/Context;)V"),
             &[JValue::Object(context)],
         )?;
         Ok(())
@@ -92,8 +92,8 @@ pub fn has_storage_access() -> bool {
         let class = bridge(env, context)?;
         env.call_static_method(
             class,
-            "hasStorageAccess",
-            "(Landroid/content/Context;)Z",
+            jni_str!("hasStorageAccess"),
+            jni_sig!("(Landroid/content/Context;)Z"),
             &[JValue::Object(context)],
         )?
         .z()
@@ -107,8 +107,8 @@ pub fn ask_for_storage_access() {
         let class = bridge(env, context)?;
         env.call_static_method(
             class,
-            "askForStorageAccessFrom",
-            "(Landroid/content/Context;)V",
+            jni_str!("askForStorageAccessFrom"),
+            jni_sig!("(Landroid/content/Context;)V"),
             &[JValue::Object(context)],
         )?;
         Ok(())
@@ -121,9 +121,9 @@ pub fn run_in_background(on: bool) {
         let class = bridge(env, context)?;
         env.call_static_method(
             class,
-            "runInBackground",
-            "(Landroid/content/Context;Z)V",
-            &[JValue::Object(context), JValue::Bool(on.into())],
+            jni_str!("runInBackground"),
+            jni_sig!("(Landroid/content/Context;Z)V"),
+            &[JValue::Object(context), JValue::Bool(on)],
         )?;
         Ok(())
     });
@@ -136,8 +136,8 @@ pub fn open_folder(path: &str) {
             let class = bridge(env, context)?;
             env.call_static_method(
                 class,
-                "openNetworkDrive",
-                "(Landroid/content/Context;I)V",
+                jni_str!("openNetworkDrive"),
+                jni_sig!("(Landroid/content/Context;I)V"),
                 &[JValue::Object(context), JValue::Int(root)],
             )?;
             Ok(())
@@ -149,8 +149,8 @@ pub fn open_folder(path: &str) {
         let path = env.new_string(path)?;
         env.call_static_method(
             class,
-            "openFolder",
-            "(Landroid/content/Context;Ljava/lang/String;)V",
+            jni_str!("openFolder"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
             &[JValue::Object(context), JValue::Object(&path)],
         )?;
         Ok(())
@@ -158,43 +158,25 @@ pub fn open_folder(path: &str) {
 }
 
 /// Runs `f` with a JNI environment and the Application context, attaching the current thread to the Java VM first. Logs Java exceptions instead of leaving them pending.
-pub fn with_context<T>(
-    f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<T>,
-) -> Option<T> {
+pub fn with_context<T>(f: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<T>) -> Option<T> {
     let (vm, application) = CONTEXT.get()?;
-    let mut env = vm.attach_current_thread_permanently().ok()?;
-
-    match f(&mut env, application.as_obj()) {
+    // The attachment stays until the thread ends; a Java exception comes back as `CaughtJavaException`.
+    match vm.attach_current_thread(|env| f(env, application)) {
         Ok(value) => Some(value),
         Err(error) => {
-            if env.exception_check().unwrap_or(false) {
-                let _ = env.exception_describe();
-                let _ = env.exception_clear();
-            }
             log::error!("Java call failed: {error}");
             None
         }
     }
 }
 
-/// Loads [`BRIDGE`] through the app's class loader; `FindClass` on a native thread only sees system classes.
-fn bridge<'local>(
-    env: &mut JNIEnv<'local>,
-    context: &JObject,
-) -> jni::errors::Result<JClass<'local>> {
-    let loader = env
-        .call_method(context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
-        .l()?;
-    let name = env.new_string(BRIDGE)?;
-    let class = env
-        .call_method(
-            &loader,
-            "loadClass",
-            "(Ljava/lang/String;)Ljava/lang/Class;",
-            &[JValue::Object(&name)],
-        )?
-        .l()?;
-    Ok(JClass::from(class))
+/// Loads `Bridge`, the Java class with Syncative's static helpers, through the class loader of the Application `context`; `FindClass` on a native thread only sees system classes.
+fn bridge<'local>(env: &mut Env<'local>, context: &JObject) -> jni::errors::Result<JClass<'local>> {
+    LoaderContext::FromObject(context).load_class(
+        env,
+        jni_str!("io.github.santuzius.syncative.Bridge"),
+        false,
+    )
 }
 
 /// Shows a notification in Syncative's "Problems" channel, e.g. when an account needs signing in again.
@@ -205,8 +187,8 @@ pub fn notify(title: &str, text: &str) {
         let text = env.new_string(text)?;
         env.call_static_method(
             class,
-            "notify",
-            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V",
+            jni_str!("notify"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"),
             &[
                 JValue::Object(context),
                 JValue::Object(&title),
@@ -223,9 +205,9 @@ pub fn keep_awake(awake: bool) {
         let class = bridge(env, context)?;
         env.call_static_method(
             class,
-            "keepAwake",
-            "(Landroid/content/Context;Z)V",
-            &[JValue::Object(context), JValue::Bool(awake.into())],
+            jni_str!("keepAwake"),
+            jni_sig!("(Landroid/content/Context;Z)V"),
+            &[JValue::Object(context), JValue::Bool(awake)],
         )?;
         Ok(())
     });
@@ -238,8 +220,8 @@ pub fn open_url(url: &str) {
         let url = env.new_string(url)?;
         env.call_static_method(
             class,
-            "openUrl",
-            "(Landroid/content/Context;Ljava/lang/String;)V",
+            jni_str!("openUrl"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
             &[JValue::Object(context), JValue::Object(&url)],
         )?;
         Ok(())
@@ -254,8 +236,8 @@ pub fn show_sync_status(text: &str, since_millis: i64) {
         let text = env.new_string(text)?;
         env.call_static_method(
             class,
-            "showSyncStatus",
-            "(Landroid/content/Context;Ljava/lang/String;J)V",
+            jni_str!("showSyncStatus"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;J)V"),
             &[
                 JValue::Object(context),
                 JValue::Object(&text),

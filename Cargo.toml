@@ -90,7 +90,7 @@ iced = { git = "https://github.com/Santuzius/iced", tag = "iced_android-v0.1.2",
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"
-jni = "0.21"
+jni = "0.22.4"
 log = "0.4"
 
 # Lets android_main outlive a destroyed activity, so the sync engine keeps running while Android has closed Syncative's window (on top of 0.6.1).

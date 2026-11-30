@@ -3,9 +3,11 @@
 use std::sync::Mutex;
 
 use jni::{
-    JNIEnv,
+    EnvUnowned,
+    errors::LogErrorAndDefault,
+    jni_sig, jni_str,
     objects::{JByteArray, JClass, JString, JValue},
-    sys::{jint, jlong, jstring},
+    sys::{jint, jlong},
 };
 
 /// A network drive as Android's document provider offers it to other apps.
@@ -70,54 +72,53 @@ pub fn set_roots(roots: Vec<Root>) {
     }
 }
 
-fn new_string(env: &mut JNIEnv, text: &str) -> jstring {
-    env.new_string(text)
-        .map(|s| s.into_raw())
-        .unwrap_or(std::ptr::null_mut())
-}
-
 fn error_json(text: &str) -> String {
     serde_json::json!({ "error": text }).to_string()
 }
 
 /// Runs the RPC call `method` (`syncative/doc-…`) with `input` (a JSON object) on network drive `root`, whose `fs` it adds. Returns the reply, or `{"error":…}`.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_santuzius_syncative_NetworkDriveProvider_nativeCallNow(
-    mut env: JNIEnv,
-    _: JClass,
-    method: JString,
+extern "system" fn Java_io_github_santuzius_syncative_NetworkDriveProvider_nativeCallNow<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    method: JString<'local>,
     root: jint,
-    input: JString,
-) -> jstring {
-    let reply = (|| {
-        let method: String = env.get_string(&method).map_err(|e| e.to_string())?.into();
-        let input: String = env.get_string(&input).map_err(|e| e.to_string())?.into();
-        let mut input: serde_json::Value =
-            serde_json::from_str(&input).map_err(|e| e.to_string())?;
-        if root >= 0 {
-            let fs = root_fs(root).ok_or("This network drive was removed.")?;
-            input["fs"] = fs.into();
-        }
-        syncative_go::rpc(method, input.to_string()).map_err(|e| {
-            serde_json::from_str::<serde_json::Value>(&e)
-                .ok()
-                .and_then(|v| v.get("error")?.as_str().map(str::to_owned))
-                .unwrap_or(e)
-        })
-    })();
-    let json = reply.unwrap_or_else(|e: String| error_json(&e));
-    new_string(&mut env, &json)
+    input: JString<'local>,
+) -> JString<'local> {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        let reply = match (method.try_to_string(env), input.try_to_string(env)) {
+            (Ok(method), Ok(input)) => call(method, root, &input),
+            (Err(e), _) | (_, Err(e)) => Err(e.to_string()),
+        };
+        env.new_string(reply.unwrap_or_else(|e| error_json(&e)))
+    })
+    .resolve::<LogErrorAndDefault>()
+}
+
+/// The reply of RPC call `method` with `input` on network drive `root`, for [`nativeCallNow`](Java_io_github_santuzius_syncative_NetworkDriveProvider_nativeCallNow).
+fn call(method: String, root: jint, input: &str) -> Result<String, String> {
+    let mut input: serde_json::Value = serde_json::from_str(input).map_err(|e| e.to_string())?;
+    if root >= 0 {
+        let fs = root_fs(root).ok_or("This network drive was removed.")?;
+        input["fs"] = fs.into();
+    }
+    syncative_go::rpc(method, input.to_string()).map_err(|e| {
+        serde_json::from_str::<serde_json::Value>(&e)
+            .ok()
+            .and_then(|v| v.get("error")?.as_str().map(str::to_owned))
+            .unwrap_or(e)
+    })
 }
 
 /// Reads up to `size` bytes at `offset` of the open file `handle` into `data`: how many, or -1.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_santuzius_syncative_NetworkDriveProvider_nativeRead(
-    env: JNIEnv,
-    _: JClass,
+extern "system" fn Java_io_github_santuzius_syncative_NetworkDriveProvider_nativeRead<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
     handle: jlong,
     offset: jlong,
     size: jint,
-    data: JByteArray,
+    data: JByteArray<'local>,
 ) -> jint {
     let mut buf = vec![0u8; usize::try_from(size).unwrap_or(0)];
     let Some(n) = syncative_go::doc_read(handle, offset, &mut buf) else {
@@ -125,24 +126,27 @@ extern "system" fn Java_io_github_santuzius_syncative_NetworkDriveProvider_nativ
     };
     // SAFETY: u8 and i8 have the same size and alignment.
     let bytes: &[i8] = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast(), n) };
-    if env.set_byte_array_region(&data, 0, bytes).is_err() {
-        return -1;
-    }
-    n as jint
+    let written = env
+        .with_env(|env| -> jni::errors::Result<_> { Ok(data.set_region(env, 0, bytes).is_ok()) })
+        .resolve::<LogErrorAndDefault>();
+    if written { n as jint } else { -1 }
 }
 
 /// Writes `size` bytes of `data` at `offset` of the open file `handle`: how many, or -1.
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_santuzius_syncative_NetworkDriveProvider_nativeWrite(
-    env: JNIEnv,
-    _: JClass,
+extern "system" fn Java_io_github_santuzius_syncative_NetworkDriveProvider_nativeWrite<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
     handle: jlong,
     offset: jlong,
     size: jint,
-    data: JByteArray,
+    data: JByteArray<'local>,
 ) -> jint {
     let mut buf = vec![0i8; usize::try_from(size).unwrap_or(0)];
-    if env.get_byte_array_region(&data, 0, &mut buf).is_err() {
+    let read = env
+        .with_env(|env| -> jni::errors::Result<_> { Ok(data.get_region(env, 0, &mut buf).is_ok()) })
+        .resolve::<LogErrorAndDefault>();
+    if !read {
         return -1;
     }
     // SAFETY: u8 and i8 have the same size and alignment.
@@ -156,8 +160,8 @@ fn roots_changed() {
         let class = super::bridge(env, context)?;
         env.call_static_method(
             class,
-            "networkDrivesChanged",
-            "(Landroid/content/Context;)V",
+            jni_str!("networkDrivesChanged"),
+            jni_sig!("(Landroid/content/Context;)V"),
             &[JValue::Object(context)],
         )?;
         Ok(())

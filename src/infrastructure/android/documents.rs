@@ -4,7 +4,9 @@ use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 use jni::{
-    JNIEnv,
+    Env, EnvUnowned,
+    errors::LogErrorAndDefault,
+    jni_sig, jni_str,
     objects::{JByteArray, JClass, JString, JValue},
 };
 
@@ -23,8 +25,8 @@ pub fn save(name: &str, contents: &[u8]) -> Result<bool, String> {
         let contents = env.byte_array_from_slice(contents)?;
         env.call_static_method(
             class,
-            "saveDocument",
-            "(Ljava/lang/String;[B)Z",
+            jni_str!("saveDocument"),
+            jni_sig!("(Ljava/lang/String;[B)Z"),
             &[JValue::Object(&name), JValue::Object(&contents)],
         )?
         .z()
@@ -35,13 +37,15 @@ pub fn save(name: &str, contents: &[u8]) -> Result<bool, String> {
 /// Blocks until the user chose a file, and returns its contents; `Ok(None)` when cancelled.
 pub fn open() -> Answer {
     ask(|env, class| {
-        env.call_static_method(class, "openDocument", "()Z", &[])?
+        env.call_static_method(class, jni_str!("openDocument"), jni_sig!("()Z"), &[])?
             .z()
     })
 }
 
 /// Shows a dialog through `start` (which reports whether an activity was there to show it) and waits for its answer.
-fn ask(start: impl FnOnce(&mut JNIEnv, JClass) -> jni::errors::Result<bool>) -> Answer {
+fn ask(
+    start: impl for<'local> FnOnce(&mut Env<'local>, JClass<'local>) -> jni::errors::Result<bool>,
+) -> Answer {
     let (sender, receiver) = mpsc::channel();
     *ANSWER.lock().map_err(|e| e.to_string())? = Some(sender);
     let started = with_context(|env, context| {
@@ -58,24 +62,24 @@ fn ask(start: impl FnOnce(&mut JNIEnv, JClass) -> jni::errors::Result<bool>) -> 
 
 /// `error` non-null: what went wrong. Otherwise `data` null: cancelled; else the file's bytes (empty after saving).
 #[unsafe(no_mangle)]
-extern "system" fn Java_io_github_santuzius_syncative_Bridge_nativeDocumentDone(
-    mut env: JNIEnv,
-    _: JClass,
-    data: JByteArray,
-    error: JString,
+extern "system" fn Java_io_github_santuzius_syncative_Bridge_nativeDocumentDone<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    data: JByteArray<'local>,
+    error: JString<'local>,
 ) {
-    let answer = if !error.is_null() {
-        Err(env
-            .get_string(&error)
-            .map(String::from)
-            .unwrap_or_else(|_| "unknown error".to_owned()))
-    } else if data.is_null() {
-        Ok(None)
-    } else {
-        env.convert_byte_array(&data)
-            .map(Some)
-            .map_err(|e| e.to_string())
-    };
+    let answer = env
+        .with_env(|env| -> jni::errors::Result<Option<Answer>> {
+            Ok(Some(if !error.is_null() {
+                Err(error.try_to_string(env)?)
+            } else if data.is_null() {
+                Ok(None)
+            } else {
+                Ok(Some(env.convert_byte_array(&data)?))
+            }))
+        })
+        .resolve::<LogErrorAndDefault>()
+        .unwrap_or_else(|| Err("Couldn't read the document.".to_owned()));
     if let Some(sender) = ANSWER.lock().ok().and_then(|mut slot| slot.take()) {
         let _ = sender.send(answer);
     }
