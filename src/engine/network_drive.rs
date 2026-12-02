@@ -424,6 +424,20 @@ pub fn unmount_remote(remote: &str) {
     }
 }
 
+/// Tell the network drives whether the computer has a network. Offline they answer from what their cache holds and fail the rest at once, instead of retrying for about 20 seconds per lookup; a process stuck in such a lookup can't be frozen and stops the computer from going to sleep. Android's document provider goes without it.
+pub fn set_offline(offline: bool) {
+    if cfg!(target_os = "android") {
+        return;
+    }
+    let input = serde_json::json!({ "offline": offline });
+    if let Err(err) = syncative_go::rpc("syncative/mount-offline", input.to_string()) {
+        eprintln!(
+            "syncative: couldn't tell the network drives about the network: {}",
+            rpc_error(&err)
+        );
+    }
+}
+
 /// Unmount every network drive, before the app quits; a mount left behind would fail every access until unmounted.
 pub(super) fn unmount_all() {
     let Ok(mut mounts) = MOUNTS.lock() else {

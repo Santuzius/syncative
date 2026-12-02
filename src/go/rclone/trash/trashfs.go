@@ -74,10 +74,12 @@ type Fs struct {
 	entries  string
 	features *fs.Features
 
-	// mu guards dropped.
+	// mu guards dropped and usage.
 	mu sync.Mutex
 	// dropped: trash entries whose file wasn't in the cache, by their name in files/; their .trashinfo is discarded when it arrives.
 	dropped map[string]time.Time
+	// usage: the remote's storage as last read, reported while offline.
+	usage *fs.Usage
 }
 
 // ForgetBackends drops the trash wrappers of `remote` from rclone's cache, so the next mount wraps the remote's backend anew: a wrapper holds the backend it was made with.
@@ -182,6 +184,9 @@ func (f *Fs) List(ctx context.Context, dir string) (fs.DirEntries, error) {
 	if f.hidden(dir) {
 		return nil, fs.ErrorDirNotFound
 	}
+	if offline.Load() {
+		return nil, errOffline
+	}
 	entries, err := f.inner.List(ctx, dir)
 	if err != nil {
 		return nil, err
@@ -215,6 +220,9 @@ func (f *Fs) NewObject(ctx context.Context, remote string) (fs.Object, error) {
 	}
 	if f.hidden(remote) {
 		return nil, fs.ErrorObjectNotFound
+	}
+	if offline.Load() {
+		return nil, errOffline
 	}
 	o, err := f.inner.NewObject(ctx, remote)
 	if err != nil {
@@ -398,13 +406,27 @@ func (f *Fs) DirMove(ctx context.Context, src fs.Fs, srcRemote, dstRemote string
 	return move(ctx, f.inner, srcRemote, dstRemote)
 }
 
-// About reports the remote's storage.
+// About reports the remote's storage; offline, as last read.
 func (f *Fs) About(ctx context.Context) (*fs.Usage, error) {
 	about := f.inner.Features().About
 	if about == nil {
 		return nil, errors.New("the remote reports no storage use")
 	}
-	return about(ctx)
+	if offline.Load() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.usage == nil {
+			return nil, errOffline
+		}
+		return f.usage, nil
+	}
+	usage, err := about(ctx)
+	if err == nil {
+		f.mu.Lock()
+		f.usage = usage
+		f.mu.Unlock()
+	}
+	return usage, err
 }
 
 // DirCacheFlush drops the remote's directory cache.

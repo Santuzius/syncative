@@ -16,6 +16,7 @@ pub fn set_online(online: bool) {
         return;
     }
     log_change(online);
+    crate::engine::network_drive::set_offline(!online);
     if let Some(engine) = crate::engine::get() {
         engine.send(crate::engine::Command::Online(online));
     }
