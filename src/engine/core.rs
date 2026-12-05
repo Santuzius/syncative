@@ -7,7 +7,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
+    time::{Instant, SystemTime},
 };
 
 use tokio::sync::mpsc;
@@ -94,6 +94,10 @@ pub(crate) struct Core {
     syncing: HashSet<RemoteId>,
     /// When each remote's last pass ended. Drives the interval scheduler.
     last_sync_at: HashMap<RemoteId, Instant>,
+    /// The same on the clock, for the grid of [`Command::AdaptiveIntervals`]; stale entries stay until the next pass, as only `last_sync_at` says whether one is due.
+    last_sync_wall: HashMap<RemoteId, SystemTime>,
+    /// See [`Command::AdaptiveIntervals`]; set by the engine right after it starts.
+    adaptive_intervals: bool,
     /// Remotes with a pass requested while one was running; it starts as soon as that one ends.
     refresh_requested_after: HashSet<RemoteId>,
     /// Per-remote cancel flags. Flipping `true` tells the running pass to bail out between actions — set when the user disables or deletes the remote, or the session turns out dead.
@@ -172,6 +176,8 @@ impl Core {
             state: AppState::new(),
             syncing: HashSet::new(),
             last_sync_at: HashMap::new(),
+            last_sync_wall: HashMap::new(),
+            adaptive_intervals: false,
             refresh_requested_after: HashSet::new(),
             cancel_flags: HashMap::new(),
             resolutions: HashMap::new(),
@@ -332,6 +338,7 @@ impl Core {
                 }
             }
             Command::Upload(dir) => self.queue_upload(&dir),
+            Command::AdaptiveIntervals(on) => self.adaptive_intervals = on,
             Command::Cadence(cadence) => {
                 let woke = cadence.looser_than(self.cadence);
                 self.cadence = cadence;
@@ -345,6 +352,29 @@ impl Core {
                 }
             }
         }
+    }
+
+    /// Record that a remote's pass ended or its turn was used up at `at`.
+    fn mark_pass(&mut self, id: RemoteId, at: Instant) {
+        self.last_sync_at.insert(id, at);
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        let at_wall = if at >= now {
+            wall + (at - now)
+        } else {
+            wall - (now - at)
+        };
+        self.last_sync_wall.insert(id, at_wall);
+    }
+
+    /// When a remote with this interval is due next; `None` when it has no pass yet and is due now.
+    fn due_at(&self, id: RemoteId, interval: std::time::Duration) -> Option<Instant> {
+        let last = *self.last_sync_at.get(&id)?;
+        let wait = match self.last_sync_wall.get(&id) {
+            Some(wall) if self.adaptive_intervals => super::until_grid(*wall, interval),
+            _ => interval,
+        };
+        Some(last + wait)
     }
 
     /// A remote's interval under the current cadence; `None` while held, and on Android for a remote with only network drives once a pass went through (see [`network_drive::drives_only`]).
@@ -665,21 +695,17 @@ impl Core {
             .collect();
         let mut recheck = false;
         for (id, interval) in candidates {
-            if self
-                .last_sync_at
-                .get(&id)
-                .is_some_and(|t| now.duration_since(*t) < interval)
-            {
+            if self.due_at(id, interval).is_some_and(|due| now < due) {
                 continue;
             }
             // Offline a due remote only asks the platform again, in case it missed telling us that the network is back; that then syncs everything.
             if self.offline {
-                self.last_sync_at.insert(id, now);
+                self.mark_pass(id, now);
                 recheck = true;
                 continue;
             }
             if self.state.should_skip_and_decrement(id) {
-                self.last_sync_at.insert(id, now);
+                self.mark_pass(id, now);
                 continue;
             }
             self.start_sync(id);
@@ -705,11 +731,7 @@ impl Core {
             .filter(|r| self.is_schedulable(r.id) && !self.syncing.contains(&r.id))
             .filter_map(|r| {
                 let interval = self.interval(r)?;
-                Some(
-                    self.last_sync_at
-                        .get(&r.id)
-                        .map_or_else(Instant::now, |t| *t + interval),
-                )
+                Some(self.due_at(r.id, interval).unwrap_or(now))
             })
             .min();
         let drives = (self.drive_idle_checks.is_some()
@@ -786,7 +808,7 @@ impl Core {
         if self.offline {
             self.state.went_offline();
         }
-        self.last_sync_at.insert(id, Instant::now());
+        self.mark_pass(id, Instant::now());
         if verdict == PassVerdict::Clean {
             self.drives_ready.insert(id);
         } else {
@@ -1057,6 +1079,17 @@ impl Core {
             state: self.state.clone(),
             syncing: self.syncing.clone(),
             last_sync_at: self.last_sync_at.clone(),
+            next_pass_at: self
+                .remotes
+                .iter()
+                .filter_map(|r| {
+                    let interval = self.interval(r)?;
+                    Some((
+                        r.id,
+                        self.due_at(r.id, interval).unwrap_or_else(Instant::now),
+                    ))
+                })
+                .collect(),
             conflicts: self.conflicts.clone(),
             pass_lines: self.pass_lines.clone(),
             problems: self.problems.clone(),

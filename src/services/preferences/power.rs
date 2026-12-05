@@ -103,6 +103,8 @@ pub struct PowerSettings {
     pub sync_metered: bool,
     /// Syncative asked once to be exempted from battery optimization, whatever the answer.
     pub asked_battery: bool,
+    /// "Adaptive sync intervals": remotes fall due on the clock's grid of their interval, so they sync together (see [`crate::engine::until_grid`]).
+    pub adaptive_intervals: bool,
 }
 
 impl Default for PowerSettings {
@@ -111,6 +113,7 @@ impl Default for PowerSettings {
             mode: PowerMode::default(),
             sync_metered: true,
             asked_battery: false,
+            adaptive_intervals: true,
         }
     }
 }
@@ -129,6 +132,7 @@ impl PowerSettings {
                 "mode" => settings.mode = PowerMode::parse(value).unwrap_or_default(),
                 "sync_metered" => settings.sync_metered = value.trim() != "no",
                 "asked_battery" => settings.asked_battery = value.trim() == "yes",
+                "adaptive_intervals" => settings.adaptive_intervals = value.trim() != "no",
                 _ => {}
             }
         }
@@ -143,10 +147,11 @@ impl PowerSettings {
     pub fn to_conf(&self) -> String {
         let yes_no = |on: bool| if on { "yes" } else { "no" };
         format!(
-            "mode={}\nsync_metered={}\nasked_battery={}\n",
+            "mode={}\nsync_metered={}\nasked_battery={}\nadaptive_intervals={}\n",
             self.mode.key(),
             yes_no(self.sync_metered),
-            yes_no(self.asked_battery)
+            yes_no(self.asked_battery),
+            yes_no(self.adaptive_intervals)
         )
     }
 
@@ -254,11 +259,19 @@ pub fn allow_background() {
     crate::infrastructure::android::ask_to_ignore_battery_optimizations();
 }
 
-/// Hands [`current_cadence`] to the engine, if it runs yet, after the settings or the conditions changed; the engine reads it itself when it starts.
+/// Whether "Adaptive sync intervals" is on.
+pub fn adaptive_intervals() -> bool {
+    PowerSettings::load(&crate::util::get_data_dir()).adaptive_intervals
+}
+
+/// Hands [`current_cadence`] and [`adaptive_intervals`] to the engine, if it runs yet, after the settings or the conditions changed; the engine reads them itself when it starts.
 pub fn apply() {
     let cadence = current_cadence();
     if let Some(engine) = crate::engine::get() {
         engine.send(crate::engine::Command::Cadence(cadence));
+        engine.send(crate::engine::Command::AdaptiveIntervals(
+            adaptive_intervals(),
+        ));
     }
 }
 
@@ -332,6 +345,11 @@ mod tests {
     }
 
     #[test]
+    fn older_files_get_adaptive_intervals() {
+        assert!(PowerSettings::parse("mode=balanced\n").adaptive_intervals);
+    }
+
+    #[test]
     fn missing_file_is_balanced_and_saved_settings_load_back() {
         let dir = std::env::temp_dir().join(format!("syncative-power-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -340,6 +358,7 @@ mod tests {
             mode: PowerMode::PowerSave,
             sync_metered: false,
             asked_battery: true,
+            adaptive_intervals: false,
         };
         chosen.save(&dir).unwrap();
         assert_eq!(PowerSettings::load(&dir), chosen);

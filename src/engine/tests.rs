@@ -966,3 +966,71 @@ async fn a_remote_with_only_network_drives_syncs_on_demand_once_a_pass_went_thro
     rig.core.handle(end(super::PassVerdict::Aborted)).await;
     assert!(rig.core.interval(&remotes[0]).is_some());
 }
+
+#[test]
+fn the_grid_waits_for_the_next_multiple_of_the_interval_on_the_clock() {
+    let at = |secs: u64, millis: u64| {
+        std::time::UNIX_EPOCH + Duration::from_secs(secs) + Duration::from_millis(millis)
+    };
+    let minute = Duration::from_secs(60);
+    // A pass that ended 5 s into a minute waits for the next whole minute, not a full minute.
+    assert_eq!(
+        super::until_grid(at(6_005, 0), minute),
+        Duration::from_secs(55)
+    );
+    assert_eq!(
+        super::until_grid(at(6_059, 900), minute),
+        Duration::from_millis(100)
+    );
+    // Exactly on the grid: the next point, a full interval later.
+    assert_eq!(super::until_grid(at(6_000, 0), minute), minute);
+    // Shorter intervals divide the minute: 15 s after 6_005 s is 6_015 s.
+    assert_eq!(
+        super::until_grid(at(6_005, 0), Duration::from_secs(15)),
+        Duration::from_secs(10)
+    );
+}
+
+#[tokio::test]
+async fn adaptive_intervals_make_remotes_due_on_the_clocks_grid() {
+    let mut rig = rig().await;
+    rig.send(Command::AdaptiveIntervals(true)).await;
+    let interval = rig
+        .core
+        .snapshot()
+        .cadence
+        .interval(Duration::from_secs(15))
+        .unwrap();
+    for id in [R1, R2] {
+        rig.core
+            .handle(Input::PassFinished(
+                id,
+                PassEnd::without_folders(PassVerdict::Clean),
+            ))
+            .await;
+    }
+    let snap = rig.snap();
+    let (now, wall) = (Instant::now(), std::time::SystemTime::now());
+    for id in [R1, R2] {
+        let due = snap.next_pass_at[&id];
+        assert!(due <= snap.last_sync_at[&id] + interval);
+        // On the clock, the due time is a multiple of the interval.
+        let due_wall =
+            wall + due.saturating_duration_since(now) - now.saturating_duration_since(due);
+        let since_epoch = due_wall
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        let offset = since_epoch % interval.as_millis();
+        assert!(
+            offset < 50 || offset > interval.as_millis() - 50,
+            "{offset} ms off the grid"
+        );
+    }
+    // Not due before the grid point, due at it.
+    let due = snap.next_pass_at[&R1];
+    rig.core.start_due(due - Duration::from_millis(1));
+    assert!(rig.snap().syncing.is_empty());
+    rig.core.start_due(due);
+    assert!(rig.snap().syncing.contains(&R1));
+}

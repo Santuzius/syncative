@@ -58,6 +58,14 @@ impl SyncativeApp {
                 power::apply();
                 Task::none()
             }
+            preferences::Msg::AdaptiveIntervalsToggled(on) => {
+                self.set_power(PowerSettings {
+                    adaptive_intervals: on,
+                    ..self.power
+                });
+                power::apply();
+                Task::none()
+            }
             preferences::Msg::AllowBackground => {
                 self.background_dialog_open = false;
                 self.set_power(PowerSettings {

@@ -21,6 +21,7 @@ pub enum Msg {
     SizeChanged(SizeChoice),
     PowerModeChanged(PowerMode),
     SyncMeteredToggled(bool),
+    AdaptiveIntervalsToggled(bool),
     /// Ask Android to leave Syncative out of battery optimization.
     AllowBackground,
     BackgroundToggled(bool),
@@ -73,12 +74,13 @@ pub struct FileManagerMenu {
 }
 
 /// `compact`: the phone layout, where the button groups go below their labels.
-/// `sync_metered`: sync on metered networks too; `file_manager_menu`: the context menu setting, `None` where it isn't offered; `log_note`: how the last copy or clear of the log went; `note`: how the last export or import went; `beta`: the beta features are on.
+/// `sync_metered`: sync on metered networks too; `adaptive_intervals`: "Adaptive sync intervals"; `file_manager_menu`: the context menu setting, `None` where it isn't offered; `log_note`: how the last copy or clear of the log went; `note`: how the last export or import went; `beta`: the beta features are on.
 #[allow(clippy::too_many_arguments)]
 pub fn view<'a>(
     appearance: Appearance,
     power: Option<Power>,
     sync_metered: bool,
+    adaptive_intervals: bool,
     autostart: bool,
     start_hidden: bool,
     file_manager_menu: Option<&'a FileManagerMenu>,
@@ -228,6 +230,8 @@ pub fn view<'a>(
     }
 
     rows = rows
+        .push(separator())
+        .push(setting_row("Adaptive sync intervals", "Remotes sync together at shared times of the clock, so the device wakes up less often. One set to 5 minutes then syncs together with those set to 1 minute.", toggler(adaptive_intervals).on_toggle(Msg::AdaptiveIntervalsToggled).size(20).into()))
         .push(separator())
         .push(setting_row("Detailed log", "Log everything Syncative does, not only problems. For bug reports.", toggler(detailed_log).on_toggle(Msg::DetailedLogToggled).size(20).into()))
         .push(separator())

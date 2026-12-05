@@ -165,6 +165,7 @@ impl SyncativeApp {
                 self.appearance,
                 power,
                 self.power.sync_metered,
+                self.power.adaptive_intervals,
                 self.autostart,
                 self.start_hidden,
                 self.file_manager_menu.as_ref(),

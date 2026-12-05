@@ -77,10 +77,23 @@ pub enum Command {
     Log(SyncDirId, String),
     /// How often to sync to save battery, e.g. less often with the phone's screen off (see [`crate::services::preferences::power`]). A less restrictive cadence syncs everything right away.
     Cadence(Cadence),
+    /// "Adaptive sync intervals" in Preferences: due times on the clock's grid of each interval (see [`until_grid`]) instead of an interval counted from the end of each pass.
+    AdaptiveIntervals(bool),
     /// Whether the device has a network that reaches the internet, as the platform reports it. While it hasn't, folders show Offline, and a remote that is due only makes the platform check again (see [`crate::services::network::recheck`]). Once it is back, everything syncs right away.
     Online(bool),
     /// Upload the shared files queued in this folder of `uploads/` (see [`crate::services::share::queue_upload`]) in the background, whether the remote is paused or not.
     Upload(std::path::PathBuf),
+}
+
+/// How long after `at` a remote is due again with "Adaptive sync intervals": until the next multiple of `interval` on the clock (counted in UTC from 1970), never longer than `interval`. Every interval Syncative offers divides the longer ones, so remotes fall due together, at whole minutes for a minute or longer, and the time a pass takes doesn't shift the next one. Android's `AlarmManagerService` counts a repeating alarm's next time from its schedule in the same way, though from each alarm's own start.
+pub fn until_grid(at: std::time::SystemTime, interval: std::time::Duration) -> std::time::Duration {
+    let interval = interval.as_nanos().max(1);
+    let since_epoch = at
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let next = (since_epoch / interval + 1) * interval;
+    std::time::Duration::from_nanos(u64::try_from(next - since_epoch).unwrap_or(u64::MAX))
 }
 
 /// How the remotes' own intervals apply right now.
@@ -159,6 +172,8 @@ pub struct Snapshot {
     pub syncing: HashSet<RemoteId>,
     /// When each remote's last pass ended.
     pub last_sync_at: HashMap<RemoteId, Instant>,
+    /// When each remote is due next, for the countdown; absent while scheduled passes are held for it.
+    pub next_pass_at: HashMap<RemoteId, Instant>,
     /// Files per folder that changed on both sides and wait for the user.
     pub conflicts: HashMap<SyncDirId, Vec<Conflict>>,
     /// Newest log line of the pass running (or last run) per folder.
@@ -259,6 +274,9 @@ fn spawn(
     )));
     let _ = tx.send(Input::Command(Command::Cadence(
         crate::services::preferences::power::current_cadence(),
+    )));
+    let _ = tx.send(Input::Command(Command::AdaptiveIntervals(
+        crate::services::preferences::power::adaptive_intervals(),
     )));
     let activity = tx.clone();
     network_drive::watch_activity(move || activity.send(Input::DriveActivity).is_ok());

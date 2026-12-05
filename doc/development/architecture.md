@@ -43,7 +43,7 @@ The Rust code in `src/` is split into layers; each uses only the layers named in
 | Task | Start in |
 |---|---|
 | How a folder is compared and synced | `engine/folder` (snapshot, planner, applier) and [remote-changes.md](remote-changes.md) |
-| When passes run, cadence, offline | `engine/core.rs`, `services::preferences::power`, `services::network` |
+| When passes run, cadence, offline | `engine/core.rs`, `services::preferences::power`, `services::network`; with "Adaptive sync intervals" the due times sit on the clock's grid of each interval (`engine::until_grid`) |
 | A new provider | `domain::remote::ProviderKind`, `services::auth`, and the Go side in `src/go/rclone/` or `src/go/proton/` |
 | Database tables | `infrastructure::persistence` (models, migrations, repository) |
 | Network drives | `engine::network_drive` and [network-drive.md](network-drive.md) |

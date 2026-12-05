@@ -79,6 +79,8 @@ struct Preferences {
     #[serde(default)]
     sync_metered: Option<bool>,
     #[serde(default)]
+    adaptive_intervals: Option<bool>,
+    #[serde(default)]
     run_in_background: Option<bool>,
     #[serde(default)]
     autostart: Option<bool>,
@@ -110,6 +112,7 @@ pub fn export(repo: &dyn Repository, client: &dyn BackendClient) -> Result<Strin
         appearance: conf_to_map(&Appearance::load(&data_dir).to_conf()),
         power_mode: power_mode.filter(|_| android),
         sync_metered: Some(power_settings.sync_metered),
+        adaptive_intervals: Some(power_settings.adaptive_intervals),
         run_in_background: android.then(power::background_enabled),
         autostart: Some(autostart::enabled()),
         autostart_hidden: (!android).then(autostart::starts_hidden),
@@ -357,7 +360,10 @@ fn apply_preferences(preferences: &Preferences) -> std::io::Result<()> {
     if !preferences.appearance.is_empty() {
         Appearance::parse(&map_to_conf(&preferences.appearance)).save(&data_dir)?;
     }
-    if preferences.power_mode.is_some() || preferences.sync_metered.is_some() {
+    if preferences.power_mode.is_some()
+        || preferences.sync_metered.is_some()
+        || preferences.adaptive_intervals.is_some()
+    {
         // Whether Syncative asked about battery optimization belongs to this device.
         let current = power::PowerSettings::load(&data_dir);
         let mode = preferences
@@ -367,9 +373,13 @@ fn apply_preferences(preferences: &Preferences) -> std::io::Result<()> {
                 power::PowerSettings::parse(&format!("mode={mode}\n")).mode
             });
         let sync_metered = preferences.sync_metered.unwrap_or(current.sync_metered);
+        let adaptive_intervals = preferences
+            .adaptive_intervals
+            .unwrap_or(current.adaptive_intervals);
         power::PowerSettings {
             mode,
             sync_metered,
+            adaptive_intervals,
             ..current
         }
         .save(&data_dir)?;

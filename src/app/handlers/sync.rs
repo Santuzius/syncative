@@ -76,30 +76,15 @@ impl SyncativeApp {
             && !self.snapshot.state.needs_reauth(id)
     }
 
-    /// Time until the engine will next attempt this remote, plus a flag telling the caller whether the remote is currently in a backoff window (next attempt will be a skip, not a real pass). Returns `None` when the remote is disabled, needs reauth or scheduled passes are held. The interval is the engine's: the remote's own, no shorter than the power mode allows.
+    /// Time until the engine will next attempt this remote, plus a flag telling the caller whether the remote is currently in a backoff window (next attempt will be a skip, not a real pass). Returns `None` when the remote is disabled, needs reauth or scheduled passes are held, also for Android's remotes with only network drives, which ask for changes when they are listed. The due time is the engine's (see [`crate::engine::Snapshot::next_pass_at`]).
     pub fn next_sync_eta(&self, id: RemoteId) -> Option<(std::time::Duration, bool)> {
         if !self.is_schedulable(id) {
             return None;
         }
-        // Android's network drives ask the remote for changes when they are listed, not at an interval.
-        if cfg!(target_os = "android")
-            && crate::engine::network_drive::drives_only(
-                self.all_known_sync_dirs
-                    .iter()
-                    .filter(|d| d.remote_id == id),
-            )
-        {
-            return None;
-        }
-        let remote = self.remotes.iter().find(|r| r.id == id)?;
-        let interval = self
-            .snapshot
-            .cadence
-            .interval(remote.policy.interval.duration())?;
-        let base_remaining = match self.snapshot.last_sync_at.get(&id) {
-            Some(t) => interval.saturating_sub(Instant::now().duration_since(*t)),
-            None => std::time::Duration::ZERO,
-        };
-        Some((base_remaining, self.snapshot.state.in_backoff(id)))
+        let due = self.snapshot.next_pass_at.get(&id)?;
+        Some((
+            due.saturating_duration_since(Instant::now()),
+            self.snapshot.state.in_backoff(id),
+        ))
     }
 }
