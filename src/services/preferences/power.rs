@@ -191,15 +191,21 @@ pub fn conditions() -> Conditions {
     let now = DEVICE.lock().map(|c| *c).unwrap_or_default();
     Conditions {
         metered: crate::services::network::metered(),
+        screen_off: now.screen_off || screen_off_test(),
         ..now
     }
+}
+
+/// Test hook for `scripts/test-sleep.sh`: with `SYNCATIVE_TEST_SCREEN_OFF` set, the desktop follows Android's power rules as on a phone whose screen is off.
+fn screen_off_test() -> bool {
+    std::env::var_os("SYNCATIVE_TEST_SCREEN_OFF").is_some()
 }
 
 /// The engine's cadence under the saved settings and the current conditions. The power mode exists only on Android; the desktop syncs at each remote's interval unless it waits for an unmetered network.
 pub fn current_cadence() -> Cadence {
     let settings = PowerSettings::load(&crate::util::get_data_dir());
     let now = conditions();
-    if cfg!(target_os = "android") {
+    if cfg!(target_os = "android") || screen_off_test() {
         settings.cadence(now)
     } else if settings.held_on_metered(now) {
         Cadence::HeldOnMetered

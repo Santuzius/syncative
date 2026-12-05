@@ -377,5 +377,18 @@ fn busy_changed(busy: bool) {
     crate::infrastructure::android::keep_awake(busy);
 }
 
+/// Test hook for `scripts/test-sleep.sh`, which freezes the test instance only while it would let an Android phone sleep: the file named by `SYNCATIVE_TEST_WAKELOCK` exists while Android would hold the wake lock.
 #[cfg(not(target_os = "android"))]
-fn busy_changed(_busy: bool) {}
+fn busy_changed(busy: bool) {
+    let Some(path) = std::env::var_os("SYNCATIVE_TEST_WAKELOCK") else {
+        return;
+    };
+    let result = if busy {
+        std::fs::write(&path, "")
+    } else {
+        std::fs::remove_file(&path)
+    };
+    if let Err(err) = result {
+        eprintln!("syncative: test wake lock file: {err}");
+    }
+}

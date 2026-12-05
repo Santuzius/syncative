@@ -12,6 +12,8 @@
 #   SYNCATIVE_TEST_SHOW=0 starts hidden (tray mode) with --hidden instead of passing --show (builds without --hidden start hidden without arguments).
 #   SYNCATIVE_COLOR_SCHEME=light|dark forces the window theme (e.g. for README screenshots); passed through to Syncative.
 #   SYNCATIVE_TEST_PORTAL=1 adds a fake desktop portal network monitor (scripts/fake-network-portal.py): online, and metered while $SYNCATIVE_TEST_DIR/metered exists.
+#   SYNCATIVE_TEST_NETNS=1 runs the instance in a network namespace of its own (pasta), so scripts/test-monitor.py counts only its traffic.
+#   SYNCATIVE_TEST_SLEEP=1 prepares Android's sleep for scripts/test-sleep.sh: Android's screen-off power rules, the clock shim (scripts/monotonic-shift.rs) and the wake lock file $SYNCATIVE_TEST_DIR/wakelock.
 set -euo pipefail
 
 MODE="${1:-xvfb}"
@@ -87,7 +89,19 @@ export XDG_RUNTIME_DIR="$T/run"
 unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
 export DISPLAY="$DISPLAY_TO_USE"
 
-export GKR BIN T SHOW_ARG
+PRELOAD=""
+if [ "${SYNCATIVE_TEST_SLEEP:-0}" = 1 ]; then
+  rustc --edition 2024 --crate-type cdylib -O -o "$T/monotonic-shift.so" "$REPO/scripts/monotonic-shift.rs"
+  printf '%020d\n' 0 > "$T/slept"
+  rm -f "$T/wakelock"
+  PRELOAD="$T/monotonic-shift.so"
+  export SYNCATIVE_TEST_SLEPT="$T/slept" SYNCATIVE_TEST_WAKELOCK="$T/wakelock" SYNCATIVE_TEST_SCREEN_OFF=1
+fi
+# Only Syncative goes into the namespace (gnome-keyring refuses to run in its user namespace); the D-Bus session listens on a path socket, which other network namespaces reach. pasta copies the host's addresses and routes into it and forwards ports opened in it (an OAuth callback) from the host. Its user namespace makes Syncative root, which the D-Bus login then claims and the bus refuses; a nested one maps the user back.
+PASTA=""
+[ "${SYNCATIVE_TEST_NETNS:-0}" = 1 ] && PASTA="$(pkg passt)/bin/pasta"
+
+export GKR BIN T SHOW_ARG PRELOAD PASTA
 exec dbus-run-session -- bash -c '
   set -e
   printf test | "$GKR" --unlock --components=secrets >/dev/null
@@ -96,5 +110,8 @@ exec dbus-run-session -- bash -c '
   exe=$(readlink /proc/$pid/exe)
   case "$exe" in /nix/store/*gnome-keyring*) echo "isolated secret service: $exe";; *) echo "ABORT: org.freedesktop.secrets is owned by $exe"; exit 1;; esac
   echo "data dir: $XDG_DATA_HOME/syncative"
-  exec "$BIN" $SHOW_ARG
+  if [ -n "$PASTA" ]; then
+    exec "$PASTA" --config-net -q -T auto -U auto -- unshare --user --map-user="$(id -u)" --map-group="$(id -g)" env LD_PRELOAD="$PRELOAD" "$BIN" $SHOW_ARG
+  fi
+  LD_PRELOAD="$PRELOAD" exec "$BIN" $SHOW_ARG
 '
