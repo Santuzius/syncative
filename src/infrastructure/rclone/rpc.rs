@@ -358,6 +358,26 @@ pub mod sync {
         common("operations/purge", remote_name, path, cancel)
     }
 
+    /// Rename a file or folder within its folder, also when only the case changes (Syncative's `syncative/rename`, see `src/go/rclone/rename`).
+    pub fn rename(
+        remote_name: &str,
+        from: &str,
+        to: &str,
+        is_dir: bool,
+        cancel: &Cancel,
+    ) -> Result<(), RcloneError> {
+        let input = json!({
+            "fs": fs(remote_name)?,
+            "srcRemote": util::strip_slashes(from),
+            "dstRemote": util::strip_slashes(to),
+            "isDir": is_dir,
+        });
+        match run_cancellable("syncative/rename", &input.to_string(), cancel) {
+            Ok(_) => Ok(()),
+            Err(reply) => Err(RcloneError::from_reply(&reply)),
+        }
+    }
+
     /// Utility for copy functions. `config` overrides rclone's global options for this call.
     fn copy(
         src_fs: &str,

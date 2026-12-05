@@ -13,5 +13,8 @@ import _ "syncative/go/nethealth"
 // Removes identical copies on Google Drive.
 import _ "syncative/go/rclone/duplicates"
 
+// Renames on a remote, also when only the case changes.
+import _ "syncative/go/rclone/rename"
+
 // main is required by cgo for c-archive builds; body intentionally empty.
 func main() {}

@@ -16,7 +16,7 @@ use crate::{
 };
 
 use super::local_names;
-use super::planner::{Action, ConflictKind};
+use super::planner::{Action, ConflictKind, derive_local_path};
 use super::snapshot::Snapshot;
 
 mod conflicts;
@@ -231,8 +231,154 @@ where
                 remote_path,
                 kind,
             } => return self.conflict(local_path, remote_path, kind),
+            Action::Rename {
+                local,
+                from,
+                to_local,
+                to_remote,
+                is_dir,
+                old,
+            } => self.rename(local, &from, &to_local, &to_remote, is_dir, &old),
+            Action::CaseClash {
+                local_path,
+                remote_path,
+                kept,
+                local,
+            } => self.case_clash(local_path, remote_path, &kept, local),
         }
         None
+    }
+
+    /// Renames an item whose name differs from the other side's only in case, on the side whose name the user didn't change, then moves its rows (and those below it) to the new name.
+    fn rename(
+        &mut self,
+        local: bool,
+        from: &str,
+        to_local: &str,
+        to_remote: &str,
+        is_dir: bool,
+        old: &[String],
+    ) {
+        let (remote, client, cancel) = (self.remote, self.client, self.cancel);
+        let new_name = to_remote.rsplit('/').next().unwrap_or(to_remote);
+        let renamed = if local {
+            eprintln!(
+                "sync: RENAME local '{from}' → '{to_local}' — renamed on the remote, only the case differs."
+            );
+            self.progress(tr::tr!(
+                "[{}/{}] Renaming '{}' to '{}' locally…",
+                self.pos,
+                self.total,
+                shown(from, is_dir),
+                new_name
+            ));
+            rename_local(Path::new(from), Path::new(to_local)).map_err(|err| err.to_string())
+        } else {
+            eprintln!(
+                "sync: RENAME remote={} '{from}' → '{to_remote}' — renamed here, only the case differs.",
+                remote.name
+            );
+            self.progress(tr::tr!(
+                "[{}/{}] Renaming '{}' to '{}' on remote…",
+                self.pos,
+                self.total,
+                from,
+                new_name
+            ));
+            // The side renamed keeps case apart: a file that took the new name since the listing would be replaced.
+            if !self.snapshot.remote_ignores_case
+                && matches!(client.stat(&remote.name, to_remote, cancel), Ok(Some(_)))
+            {
+                Err(tr::tr!("'{}' exists already.", to_remote))
+            } else {
+                client.rename(&remote.name, from, to_remote, is_dir, cancel)
+            }
+        };
+        if let Err(err) = renamed {
+            self.error(SyncError::General(from.to_owned(), err));
+            return;
+        }
+        self.move_rows(old, to_remote);
+        // The rows stand in for the remote listing (see `remote_view`); after a rename there the next pass lists the folder anew.
+        if !local
+            && let Err(err) =
+                util::await_future(self.repo.set_remote_cursor(self.sync_dir.id, None))
+        {
+            eprintln!("sync: could not reset the change cursor after a rename: {err}");
+        }
+    }
+
+    /// Moves the rows of `old` and everything below them to `to_remote`, keeping their times.
+    fn move_rows(&self, old: &[String], to_remote: &str) {
+        let (repo, sync_dir) = (self.repo, self.sync_dir);
+        for row in self.snapshot.db.values() {
+            let Some(rest) = old.iter().find_map(|o| {
+                row.remote_path
+                    .strip_prefix(o.as_str())
+                    .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+            }) else {
+                continue;
+            };
+            let remote_path = format!("{to_remote}{rest}");
+            let local_path = derive_local_path(&remote_path, sync_dir);
+            if row.remote_path == remote_path && row.local_path == local_path {
+                continue;
+            }
+            let _ = util::await_future(repo.delete_sync_item_by_paths(
+                sync_dir.id,
+                &row.local_path,
+                &row.remote_path,
+            ));
+            if matches!(
+                util::await_future(repo.find_sync_item_by_paths(
+                    sync_dir.id,
+                    &local_path,
+                    &remote_path
+                )),
+                Ok(Some(_))
+            ) {
+                continue;
+            }
+            if let Err(err) = util::await_future(repo.insert_sync_item(
+                sync_dir.id,
+                local_path,
+                remote_path.clone(),
+                row.last_local_timestamp,
+                row.last_remote_timestamp,
+                row.remote.is_dir.unwrap_or(false),
+                row.remote.id.clone(),
+            )) {
+                eprintln!("sync: could not record '{remote_path}' under its new name: {err}");
+            }
+        }
+    }
+
+    /// A name the side that ignores case can't keep apart from another one: an error until the user renames one.
+    fn case_clash(&mut self, local_path: String, remote_path: String, kept: &str, local: bool) {
+        eprintln!(
+            "sync: CLASH '{remote_path}' differs from '{kept}' only in case, which the {} can't keep apart — waiting for the user to rename one.",
+            if local { "remote" } else { "local folder" }
+        );
+        let kept_name = kept.rsplit('/').next().unwrap_or(kept);
+        let (path, text) = if local {
+            (
+                local_path,
+                tr::tr!(
+                    "{} doesn't tell upper and lower case apart, so this and '{}' would be the same file there. Rename one of them, then it syncs.",
+                    self.remote.name,
+                    kept_name
+                ),
+            )
+        } else {
+            (
+                remote_path,
+                tr::tr!(
+                    "This folder doesn't tell upper and lower case apart, so this and '{}' would be the same file here. Rename one of them, then it syncs.",
+                    kept_name
+                ),
+            )
+        };
+        self.error(SyncError::General(path, text));
     }
 
     fn upload(&mut self, local_path: &str, remote_path: &str, is_dir: bool) {
@@ -678,8 +824,43 @@ fn activity_of(action: &Action) -> Option<SyncActivity> {
         Action::Download { .. } => Some(SyncActivity::Downloading),
         Action::DeleteLocal { .. } | Action::DeleteRemote { .. } => Some(SyncActivity::Deleting),
         Action::Conflict { .. } => Some(SyncActivity::Resolving),
+        Action::Rename { local: true, .. } => Some(SyncActivity::Downloading),
+        Action::Rename { local: false, .. } => Some(SyncActivity::Uploading),
+        Action::CaseClash { .. } => Some(SyncActivity::Resolving),
         Action::ClearDbRow { .. } | Action::RecordDbRow { .. } => None,
     }
+}
+
+/// Renames `from` to `to` through a temporary name next to it: on FAT under Linux, a rename to the same name in other case keeps the old name. Fails when `to` is another file already, which a file system that keeps case apart allows.
+fn rename_local(from: &Path, to: &Path) -> std::io::Result<()> {
+    let from_meta = fs::symlink_metadata(from)?;
+    if let Ok(to_meta) = fs::symlink_metadata(to)
+        && !same_file(&from_meta, &to_meta)
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("'{}' exists already", to.display()),
+        ));
+    }
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = to.with_file_name(format!(".{name}.syncative-rename-{}", std::process::id()));
+    fs::rename(from, &tmp)?;
+    if let Err(err) = fs::rename(&tmp, to) {
+        let _ = fs::rename(&tmp, from);
+        return Err(err);
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+#[cfg(not(unix))]
+fn same_file(_a: &fs::Metadata, _b: &fs::Metadata) -> bool {
+    false
 }
 
 /// Whether a delete failed only because its target no longer exists. Providers word it differently: "object not found" and "directory not found" (rclone), "not found on remote" (native Proton client), "no such file or directory".

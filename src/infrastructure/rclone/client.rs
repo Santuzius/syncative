@@ -282,6 +282,17 @@ impl BackendClient for LibrcloneClient {
         rpc::sync::purge(remote, path, cancel).map_err(|err| err.error)
     }
 
+    fn rename(
+        &self,
+        remote: &str,
+        from: &str,
+        to: &str,
+        is_dir: bool,
+        cancel: &Cancel,
+    ) -> Result<(), String> {
+        rpc::sync::rename(remote, from, to, is_dir, cancel).map_err(|err| err.error)
+    }
+
     fn copy_to_remote(
         &self,
         local_path: &str,

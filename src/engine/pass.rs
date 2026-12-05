@@ -69,10 +69,12 @@ impl Pass {
             resolutions,
             emit,
         } = self;
-        let remote = match repo.find_remote(remote_id).await {
+        let mut remote = match repo.find_remote(remote_id).await {
             Ok(Some(r)) => r,
             _ => return PassEnd::without_folders(PassVerdict::Aborted),
         };
+        // The database doesn't store the provider; the folder sync needs it to know whether the remote ignores case.
+        backend.fill_provider_kinds(std::slice::from_mut(&mut remote));
         let sync_dirs = repo.list_sync_dirs(remote_id).await.unwrap_or_default();
         let all_sync_dirs = repo.list_all_sync_dirs().await.unwrap_or_default();
         tokio::task::spawn_blocking(move || {

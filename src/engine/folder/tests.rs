@@ -2701,3 +2701,223 @@ fn transfers_name_their_files_and_folders_as_progress() {
         Some("Done — 2 changes synced.")
     );
 }
+
+/// A pass against a remote of `kind`, which may ignore case.
+fn run_on_kind(
+    tmp: &TempDir,
+    repo: &FakeRepo,
+    client: &FakeBackend,
+    kind: crate::domain::remote::ProviderKind,
+) -> (Outcome, Vec<SyncEvent>) {
+    let mut r = remote(1, "TestRemote");
+    r.provider_kind = Some(kind);
+    let sd = sync_dir(1, 1, tmp.as_str(), "");
+    let captured: Mutex<Vec<SyncEvent>> = Mutex::new(Vec::new());
+    let cancel = cancel_never();
+    let outcome = run(
+        &r,
+        &sd,
+        repo,
+        client,
+        &[],
+        &[],
+        |e| captured.lock().unwrap().push(e),
+        &cancel,
+        |_| false,
+        false,
+    );
+    let events = captured.lock().unwrap().clone();
+    (outcome, events)
+}
+
+/// A rename here that only changes the case, on a remote that ignores case: renamed there, never uploaded under the new name and deleted under the old one, which is the same file there. The row follows.
+#[test]
+fn a_case_only_rename_here_is_renamed_on_a_remote_that_ignores_case() {
+    let tmp = TempDir::new("case_rename_here");
+    let local = tmp.write_file("Rename.txt", b"r");
+    touch_mtime(&local, 1_700_000_000);
+    let repo = FakeRepo::new();
+    let old_local = format!("{}/rename.txt", tmp.as_str());
+    repo.insert_item(
+        SyncDirId(1),
+        &old_local,
+        "rename.txt",
+        1_700_000_000,
+        1_700_000_000,
+    );
+    let client = FakeBackend::default();
+    client.set_list(
+        "",
+        Ok(vec![remote_item("rename.txt", false, 1_700_000_000)]),
+    );
+
+    let (outcome, events) = run_on_kind(
+        &tmp,
+        &repo,
+        &client,
+        crate::domain::remote::ProviderKind::Dropbox,
+    );
+    assert_eq!(outcome, Outcome::Synced);
+    assert!(errors(&events).is_empty());
+    assert_eq!(
+        *client.rename_calls.lock().unwrap(),
+        [("rename.txt".to_owned(), "Rename.txt".to_owned())]
+    );
+    assert!(client.delete_file_calls.lock().unwrap().is_empty());
+    assert!(client.copy_to_remote_calls.lock().unwrap().is_empty());
+    assert!(local.exists());
+    assert!(repo.has_item(local.to_str().unwrap(), "Rename.txt"));
+    assert!(!repo.has_item(&old_local, "rename.txt"));
+}
+
+/// The same rename made on the remote: the local file is renamed, not downloaded anew and deleted under its old name.
+#[test]
+fn a_case_only_rename_on_the_remote_is_renamed_here() {
+    let tmp = TempDir::new("case_rename_remote");
+    let old = tmp.write_file("rename.txt", b"r");
+    touch_mtime(&old, 1_700_000_000);
+    let repo = FakeRepo::new();
+    repo.insert_item(
+        SyncDirId(1),
+        old.to_str().unwrap(),
+        "rename.txt",
+        1_700_000_000,
+        1_700_000_000,
+    );
+    let client = FakeBackend::default();
+    client.set_list(
+        "",
+        Ok(vec![remote_item("Rename.txt", false, 1_700_000_000)]),
+    );
+
+    let (outcome, events) = run_on_kind(
+        &tmp,
+        &repo,
+        &client,
+        crate::domain::remote::ProviderKind::OneDrive,
+    );
+    assert_eq!(outcome, Outcome::Synced);
+    assert!(errors(&events).is_empty());
+    let names: Vec<String> = fs::read_dir(tmp.as_str())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["Rename.txt"]);
+    assert!(client.copy_to_local_calls.lock().unwrap().is_empty());
+    assert!(client.rename_calls.lock().unwrap().is_empty());
+    let new_local = format!("{}/Rename.txt", tmp.as_str());
+    assert!(repo.has_item(&new_local, "Rename.txt"));
+}
+
+/// Two local files whose names differ only in case, against a remote that ignores case: the one the remote has syncs, the other gets an error instead of a question on every pass, and nothing is deleted.
+#[test]
+fn names_a_remote_cant_keep_apart_are_held_with_an_error() {
+    let tmp = TempDir::new("case_clash");
+    let upper = tmp.write_file("Both.txt", b"upper");
+    let lower = tmp.write_file("both.txt", b"lower");
+    touch_mtime(&upper, 1_700_000_000);
+    touch_mtime(&lower, 1_700_000_000);
+    let repo = FakeRepo::new();
+    repo.insert_item(
+        SyncDirId(1),
+        upper.to_str().unwrap(),
+        "Both.txt",
+        1_700_000_000,
+        1_700_000_000,
+    );
+    let client = FakeBackend::default();
+    client.set_list("", Ok(vec![remote_item("Both.txt", false, 1_700_000_000)]));
+
+    let (_, events) = run_on_kind(
+        &tmp,
+        &repo,
+        &client,
+        crate::domain::remote::ProviderKind::Dropbox,
+    );
+    let errors = errors(&events);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        matches!(&errors[0], SyncError::General(path, text) if path.ends_with("/both.txt") && text.contains("upper and lower case"))
+    );
+    assert!(client.delete_file_calls.lock().unwrap().is_empty());
+    assert!(client.copy_to_remote_calls.lock().unwrap().is_empty());
+    assert!(client.copy_to_local_calls.lock().unwrap().is_empty());
+    assert!(upper.exists() && lower.exists());
+}
+
+/// Folders `Dir` and `dir` here, merged into `Dir` on a remote that ignores case: `dir` is held with an error, and none of its files is deleted on either side.
+#[test]
+fn a_folder_the_remote_merged_with_another_is_not_deleted() {
+    let tmp = TempDir::new("case_folders");
+    let x = tmp.write_file("Dir/x.txt", b"x");
+    let y = tmp.write_file("dir/y.txt", b"y");
+    touch_mtime(&x, 1_700_000_000);
+    touch_mtime(&y, 1_700_000_000);
+    let repo = FakeRepo::new();
+    for (local, remote) in [
+        ("Dir", "Dir"),
+        ("dir", "dir"),
+        ("Dir/x.txt", "Dir/x.txt"),
+        ("dir/y.txt", "dir/y.txt"),
+    ] {
+        repo.insert_item(
+            SyncDirId(1),
+            &format!("{}/{local}", tmp.as_str()),
+            remote,
+            1_700_000_000,
+            1_700_000_000,
+        );
+    }
+    let client = FakeBackend::default();
+    client.set_list(
+        "",
+        Ok(vec![
+            remote_item("Dir", true, 1_700_000_000),
+            remote_item("Dir/x.txt", false, 1_700_000_000),
+            remote_item("Dir/y.txt", false, 1_700_000_000),
+        ]),
+    );
+
+    let (_, events) = run_on_kind(
+        &tmp,
+        &repo,
+        &client,
+        crate::domain::remote::ProviderKind::Koofr,
+    );
+    assert_eq!(errors(&events).len(), 1, "{:?}", errors(&events));
+    assert!(client.delete_file_calls.lock().unwrap().is_empty());
+    assert!(client.purge_calls.lock().unwrap().is_empty());
+    assert!(client.rename_calls.lock().unwrap().is_empty());
+    assert!(x.exists() && y.exists());
+}
+
+/// A remote that keeps case apart, with a folder that does too: a case-only rename is a new name and a deleted one, as before.
+#[test]
+fn a_case_only_rename_where_both_sides_keep_case_apart_is_a_new_name() {
+    let tmp = TempDir::new("case_sensitive");
+    let local = tmp.write_file("Rename.txt", b"r");
+    touch_mtime(&local, 1_700_000_000);
+    let repo = FakeRepo::new();
+    repo.insert_item(
+        SyncDirId(1),
+        &format!("{}/rename.txt", tmp.as_str()),
+        "rename.txt",
+        1_700_000_000,
+        1_700_000_000,
+    );
+    let client = FakeBackend::default();
+    client.set_list(
+        "",
+        Ok(vec![remote_item("rename.txt", false, 1_700_000_000)]),
+    );
+
+    run_on_kind(
+        &tmp,
+        &repo,
+        &client,
+        crate::domain::remote::ProviderKind::Mega,
+    );
+    assert!(client.rename_calls.lock().unwrap().is_empty());
+    assert_eq!(client.copy_to_remote_calls.lock().unwrap().len(), 1);
+    assert_eq!(*client.delete_file_calls.lock().unwrap(), ["rename.txt"]);
+}

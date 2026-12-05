@@ -46,6 +46,22 @@ pub(super) enum Action {
         remote_path: String,
         local_mtime: i64,
     },
+    /// The item's name differs from the other side's only in case, on a side that ignores case (see [`super::case_names`]): renamed on the side `local` names, from `from` (an absolute local path or a remote path), so both sides use `to_local` and `to_remote`. `old` are the remote paths of all its spellings, whose rows move along.
+    Rename {
+        local: bool,
+        from: String,
+        to_local: String,
+        to_remote: String,
+        is_dir: bool,
+        old: Vec<String>,
+    },
+    /// A name the side that ignores case can't keep apart from `kept`; held back with an error until the user renames one. `local`: the name held back is a local one.
+    CaseClash {
+        local_path: String,
+        remote_path: String,
+        kept: String,
+        local: bool,
+    },
     /// A file exists on both sides and the planner can't tell which copy is right. The applier compares content first (identical copies just get a DB row) and otherwise asks the user — see [`ConflictKind`].
     Conflict {
         local_path: String,
@@ -78,6 +94,10 @@ pub(super) fn plan(snapshot: &Snapshot, sync_dir: &SyncDir) -> Vec<Action> {
     let db_by_parent = group_db_keys_by_parent(&snapshot.db);
     let mut out = Vec::new();
     for key in keys {
+        // Renamed this pass, or a name the other side can't keep apart: the rest waits.
+        if ancestor_in_set(key, &snapshot.case.held) {
+            continue;
+        }
         let local = snapshot.local.get(key);
         let remote = snapshot.remote.get(key);
         let db = snapshot.db.get(key);
@@ -85,7 +105,21 @@ pub(super) fn plan(snapshot: &Snapshot, sync_dir: &SyncDir) -> Vec<Action> {
             out.push(action);
         }
     }
-    // Order: directory creations first (uploads/downloads for dirs before
+    out.extend(snapshot.case.renames.iter().map(|r| Action::Rename {
+        local: r.local,
+        from: r.from.clone(),
+        to_local: derive_local_path(&r.to, sync_dir),
+        to_remote: r.to.clone(),
+        is_dir: r.is_dir,
+        old: r.old.clone(),
+    }));
+    out.extend(snapshot.case.clashes.iter().map(|c| Action::CaseClash {
+        local_path: derive_local_path(&c.path, sync_dir),
+        remote_path: c.path.clone(),
+        kept: c.kept.clone(),
+        local: c.local,
+    }));
+    // Order: renames and directory creations first (uploads/downloads for dirs before
     // their children), file transfers next, deletes last. Within each
     // group, shorter paths first so parents precede children.
     let file_and_folder: HashSet<String> = out
@@ -233,6 +267,7 @@ pub(super) fn log_plan_summary(
     let (mut uploads, mut downloads) = (0usize, 0usize);
     let (mut delete_local, mut delete_remote) = (0usize, 0usize);
     let (mut conflicts, mut clear_rows, mut record_rows) = (0usize, 0usize, 0usize);
+    let (mut renames, mut clashes) = (0usize, 0usize);
     for a in actions {
         match a {
             Action::Upload { .. } => uploads += 1,
@@ -242,10 +277,12 @@ pub(super) fn log_plan_summary(
             Action::Conflict { .. } => conflicts += 1,
             Action::ClearDbRow { .. } => clear_rows += 1,
             Action::RecordDbRow { .. } => record_rows += 1,
+            Action::Rename { .. } => renames += 1,
+            Action::CaseClash { .. } => clashes += 1,
         }
     }
     eprintln!(
-        "sync: plan for remote='{}' dir='{}' — snapshot(db={}, listing={}, walk={}, walk_unreliable={}); actions(upload={}, download={}, delete_local={}, delete_remote={}, conflict={}, clear_db_row={}, record_db_row={}).",
+        "sync: plan for remote='{}' dir='{}' — snapshot(db={}, listing={}, walk={}, walk_unreliable={}); actions(upload={}, download={}, delete_local={}, delete_remote={}, conflict={}, clear_db_row={}, record_db_row={}, rename={}, case_clash={}).",
         remote.name,
         sync_dir.remote_path,
         snapshot.db.len(),
@@ -259,6 +296,8 @@ pub(super) fn log_plan_summary(
         conflicts,
         clear_rows,
         record_rows,
+        renames,
+        clashes,
     );
 }
 
@@ -301,9 +340,10 @@ fn order(a: &Action) -> (u8, usize, &str) {
 
 fn phase(a: &Action) -> u8 {
     match a {
+        Action::Rename { .. } => 0,
         Action::Upload { is_dir: true, .. } | Action::Download { is_dir: true, .. } => 0,
         Action::Upload { .. } | Action::Download { .. } => 1,
-        Action::Conflict { .. } => 2,
+        Action::Conflict { .. } | Action::CaseClash { .. } => 2,
         Action::ClearDbRow { .. } | Action::RecordDbRow { .. } => 3,
         Action::DeleteLocal { .. } | Action::DeleteRemote { .. } => 4,
     }
@@ -317,7 +357,9 @@ fn a_path(a: &Action) -> &str {
         | Action::DeleteRemote { remote_path, .. }
         | Action::ClearDbRow { remote_path, .. }
         | Action::RecordDbRow { remote_path, .. }
-        | Action::Conflict { remote_path, .. } => remote_path,
+        | Action::Conflict { remote_path, .. }
+        | Action::CaseClash { remote_path, .. } => remote_path,
+        Action::Rename { to_remote, .. } => to_remote,
     }
 }
 
@@ -725,7 +767,7 @@ pub(super) fn rows_settled(snapshot: &Snapshot) -> bool {
     })
 }
 
-fn derive_local_path(remote_path: &str, sync_dir: &SyncDir) -> String {
+pub(super) fn derive_local_path(remote_path: &str, sync_dir: &SyncDir) -> String {
     let relative = sync_dir.relative(remote_path);
     if relative.is_empty() {
         sync_dir.local_path.clone()

@@ -83,6 +83,14 @@ impl ProviderKind {
         !matches!(self, Self::ProtonDrive)
     }
 
+    /// Whether the provider treats names that differ only in upper and lower case as the same name (rclone's `CaseInsensitive` feature of these backends; checked against each provider). A Local folder depends on its file system, which the sync checks on the disk.
+    pub fn ignores_case(self) -> bool {
+        matches!(
+            self,
+            Self::Dropbox | Self::Filen | Self::Jottacloud | Self::Koofr | Self::OneDrive
+        )
+    }
+
     /// Offered only with the beta features on; such remotes carry the beta mark after their name. The one list of beta providers: taking one out here drops its mark from the picker and from every remote of it, as names are stored without the mark.
     pub fn is_beta(self) -> bool {
         matches!(

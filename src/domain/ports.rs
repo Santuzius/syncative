@@ -273,6 +273,17 @@ pub trait BackendClient: Send + Sync {
     fn mkdir(&self, remote: &str, path: &str, cancel: &Cancel) -> Result<(), String>;
     fn delete_file(&self, remote: &str, path: &str, cancel: &Cancel) -> Result<(), String>;
     fn purge(&self, remote: &str, path: &str, cancel: &Cancel) -> Result<(), String>;
+    /// Rename a file or folder within its folder, also when the new name differs only in upper and lower case.
+    fn rename(
+        &self,
+        _remote: &str,
+        _from: &str,
+        _to: &str,
+        _is_dir: bool,
+        _cancel: &Cancel,
+    ) -> Result<(), String> {
+        Err("this remote can't rename".to_owned())
+    }
     fn copy_to_remote(
         &self,
         local_path: &str,

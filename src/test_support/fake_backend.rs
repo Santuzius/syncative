@@ -55,6 +55,8 @@ pub struct FakeBackend {
     pub copy_to_local_calls: Mutex<Vec<(String, String)>>,
     pub delete_file_calls: Mutex<Vec<String>>,
     pub purge_calls: Mutex<Vec<String>>,
+    /// Each rename's old and new path.
+    pub rename_calls: Mutex<Vec<(String, String)>>,
     pub mkdir_calls: Mutex<Vec<String>>,
 }
 
@@ -85,6 +87,7 @@ impl Default for FakeBackend {
             copy_to_local_calls: Mutex::new(Vec::new()),
             delete_file_calls: Mutex::new(Vec::new()),
             purge_calls: Mutex::new(Vec::new()),
+            rename_calls: Mutex::new(Vec::new()),
             mkdir_calls: Mutex::new(Vec::new()),
         }
     }
@@ -210,6 +213,20 @@ impl BackendClient for FakeBackend {
     fn purge(&self, _remote: &str, path: &str, _cancel: &Cancel) -> Result<(), String> {
         self.purge_calls.lock().unwrap().push(path.to_owned());
         self.purge_result.lock().unwrap().clone()
+    }
+    fn rename(
+        &self,
+        _remote: &str,
+        from: &str,
+        to: &str,
+        _is_dir: bool,
+        _cancel: &Cancel,
+    ) -> Result<(), String> {
+        self.rename_calls
+            .lock()
+            .unwrap()
+            .push((from.to_owned(), to.to_owned()));
+        Ok(())
     }
     fn copy_to_remote(
         &self,

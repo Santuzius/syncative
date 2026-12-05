@@ -23,6 +23,7 @@ use crate::domain::{
 };
 
 mod applier;
+mod case_names;
 pub(crate) mod content_hash;
 mod editor_temp;
 pub mod local_names;
@@ -371,7 +372,11 @@ fn plan_text(actions: &[planner::Action]) -> String {
             tr::tr!("to delete"),
         ),
         (
-            count(|a| matches!(a, Action::Conflict { .. })),
+            count(|a| matches!(a, Action::Rename { .. })),
+            tr::tr!("to rename"),
+        ),
+        (
+            count(|a| matches!(a, Action::Conflict { .. } | Action::CaseClash { .. })),
             tr::tr!("to compare on both sides"),
         ),
     ];

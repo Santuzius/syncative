@@ -3,14 +3,15 @@
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
+use super::case_names::{self, CaseNames};
 use super::local_names;
 use crate::{
     domain::{
         ports::{BackendClient, Cancel, Repository},
-        remote::Remote,
+        remote::{ProviderKind, Remote},
         sync::{ListFilter, NestedFilter, RemoteItem, SyncDir, SyncItem},
     },
     engine::folder::nomedia,
@@ -46,6 +47,12 @@ pub(super) struct Snapshot {
     pub local_links: HashSet<String>,
     /// Sync folders inside this one, also synced on their own, that the user hasn't decided on yet (left out until then).
     pub undecided_nested: usize,
+    /// Whether the local folder's file system treats names that differ only in case as one name (FAT, Android's shared storage).
+    pub local_ignores_case: bool,
+    /// Whether the remote does, see [`ProviderKind::ignores_case`].
+    pub remote_ignores_case: bool,
+    /// What [`case_names::unify`] found.
+    pub case: CaseNames,
 }
 
 impl Snapshot {
@@ -161,6 +168,7 @@ impl Snapshot {
                 Err(err) => Err(err),
             }
         };
+        let (remote_kind, remote_name) = (remote.provider_kind, remote.name.clone());
         let super::remote_view::RemoteSide {
             items: remote,
             reported_gone,
@@ -179,7 +187,24 @@ impl Snapshot {
         let (local, walk_unreliable, walk_denied, local_links) =
             walk_local(sync_dir, &excluded_local_prefixes);
 
-        Ok(Snapshot {
+        let local_ignores_case = case_names::ignores_case(
+            Path::new(&sync_dir.local_path),
+            local.values().map(|e| PathBuf::from(&e.absolute_path)),
+        );
+        let remote_ignores_case = match remote_kind {
+            Some(ProviderKind::Local) => client
+                .config(&remote_name)
+                .and_then(|config| config.get("remote")?.as_str().map(str::to_owned))
+                .is_some_and(|folder| {
+                    let folder = Path::new(&folder);
+                    case_names::ignores_case(
+                        &folder.join(&sync_dir.remote_path),
+                        remote.keys().map(|key| folder.join(key)),
+                    )
+                }),
+            kind => kind.is_some_and(ProviderKind::ignores_case),
+        };
+        let mut snapshot = Snapshot {
             remote,
             reported_gone,
             local,
@@ -188,7 +213,12 @@ impl Snapshot {
             walk_denied,
             local_links,
             undecided_nested,
-        })
+            local_ignores_case,
+            remote_ignores_case,
+            case: CaseNames::default(),
+        };
+        case_names::unify(&mut snapshot);
+        Ok(snapshot)
     }
 }
 

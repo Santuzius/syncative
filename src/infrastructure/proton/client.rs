@@ -201,6 +201,17 @@ impl BackendClient for ProtonClient {
         self.live()?.purge(remote, path, cancel)
     }
 
+    fn rename(
+        &self,
+        remote: &str,
+        from: &str,
+        to: &str,
+        is_dir: bool,
+        cancel: &Cancel,
+    ) -> Result<(), String> {
+        self.live()?.rename(remote, from, to, is_dir, cancel)
+    }
+
     fn copy_to_remote(
         &self,
         local_path: &str,
