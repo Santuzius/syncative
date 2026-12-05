@@ -66,6 +66,12 @@ pub fn start_engine() {
     services();
 }
 
+/// The database, once [`services`] set it up; for entry points without a window, such as Android's notification.
+#[cfg(target_os = "android")]
+pub(crate) fn repository() -> Option<Arc<dyn Repository>> {
+    services().map(|s| s.repo.clone())
+}
+
 /// Runs the app until it quits, setting it up first unless the engine already runs. `show` opens the main window right away; without it Syncative starts hidden in the tray.
 pub fn start(show: bool) {
     start_saving(show, Vec::new());

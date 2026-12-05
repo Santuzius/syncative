@@ -260,6 +260,8 @@ pub struct SyncativeApp {
     tray_tx: Option<mpsc::Sender<TrayUpdate>>,
     /// Last status pushed to the tray, to skip redundant pushes.
     last_tray_status: Option<tray::TrayStatus>,
+    /// Last "every remote is paused" pushed to the tray.
+    last_tray_paused: Option<bool>,
     /// Last system colour-scheme value reported by iced. Cached so
     /// the [`Message::TrayReady`] handshake can seed the tray with
     /// the current value before the next change fires.
@@ -355,6 +357,7 @@ impl SyncativeApp {
             add_remote_draft: None,
             tray_tx: None,
             last_tray_status: None,
+            last_tray_paused: None,
             system_theme: iced_theme::Mode::None,
             pending_delete: None,
             drawer_open: false,

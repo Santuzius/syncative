@@ -229,19 +229,20 @@ pub fn open_url(url: &str) {
 }
 
 /// Starts the foreground service that keeps the process, and with it syncing, alive while Syncative is not on screen, or updates its notification text.
-/// `since_millis` (Unix time, 0 for none) is shown as the age of the status, e.g. of the last sync.
-pub fn show_sync_status(text: &str, since_millis: i64) {
+/// `since_millis` (Unix time, 0 for none) is shown as the age of the status, e.g. of the last sync. With `all_paused` the notification offers "Resume all now" instead of "Sync all now" and "Pause all now".
+pub fn show_sync_status(text: &str, since_millis: i64, all_paused: bool) {
     with_context(|env, context| {
         let class = bridge(env, context)?;
         let text = env.new_string(text)?;
         env.call_static_method(
             class,
             jni_str!("showSyncStatus"),
-            jni_sig!("(Landroid/content/Context;Ljava/lang/String;J)V"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;JZ)V"),
             &[
                 JValue::Object(context),
                 JValue::Object(&text),
                 JValue::Long(since_millis),
+                JValue::Bool(all_paused),
             ],
         )?;
         Ok(())

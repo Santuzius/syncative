@@ -53,6 +53,8 @@ pub enum TrayAction {
     Hide,
     /// Start a sync pass for every remote that can have one.
     SyncAll,
+    /// Pause every remote (`true`) or resume them all.
+    SetAllPaused(bool),
     /// Close the main window and exit the process.
     Quit,
 }
@@ -92,6 +94,8 @@ pub enum TrayStatus {
 #[derive(Debug)]
 pub enum TrayUpdate {
     Status(TrayStatus),
+    /// Whether every remote is paused, which turns "Pause all now" into "Resume all now".
+    AllPaused(bool),
     Theme(theme::Mode),
 }
 
@@ -121,6 +125,7 @@ pub fn subscription() -> Subscription<TraySignal> {
             let tray = SyncativeTray {
                 status: TrayStatus::Loading,
                 click_tx,
+                all_paused: false,
                 icons: IconSet::load(),
                 // Seed with `None` so the first push from the app
                 // (which fires immediately on `TrayReady`) decides
@@ -144,6 +149,7 @@ pub fn subscription() -> Subscription<TraySignal> {
                             Some(update) = update_rx.recv() => {
                                 let _ = handle.update(|t: &mut SyncativeTray| match update {
                                     TrayUpdate::Status(s) => t.status = s,
+                                    TrayUpdate::AllPaused(p) => t.all_paused = p,
                                     TrayUpdate::Theme(m) => t.theme = m,
                                 }).await;
                             }
@@ -178,6 +184,8 @@ pub fn subscription() -> Subscription<TraySignal> {
 #[cfg(not(target_os = "android"))]
 struct SyncativeTray {
     status: TrayStatus,
+    /// See [`TrayUpdate::AllPaused`].
+    all_paused: bool,
     click_tx: mpsc::Sender<TrayAction>,
     icons: IconSet,
     theme: theme::Mode,
@@ -264,6 +272,18 @@ impl ksni::Tray for SyncativeTray {
                 }),
                 ..Default::default()
             }),
+            MenuItem::Standard(StandardItem {
+                label: if self.all_paused {
+                    "Resume all now"
+                } else {
+                    "Pause all now"
+                }
+                .to_owned(),
+                activate: Box::new(|t: &mut Self| {
+                    let _ = t.click_tx.try_send(TrayAction::SetAllPaused(!t.all_paused));
+                }),
+                ..Default::default()
+            }),
             MenuItem::Separator,
             MenuItem::Standard(StandardItem {
                 label: "Quit Syncative".to_owned(),
@@ -325,13 +345,14 @@ fn format_ago(age: Duration) -> String {
     }
 }
 
-/// Roll the per-remote run-state machine plus the app's "what's running
-/// right now" inputs into a single [`TrayStatus`]. Owned by the tray
-/// module so the mapping rule lives next to the icon set it drives.
+/// Every remote is paused, and there is at least one.
+pub fn all_paused(remotes: &[Remote]) -> bool {
+    !remotes.is_empty() && remotes.iter().all(|r| !r.policy.enabled)
+}
+
+/// Roll the per-remote run-state machine plus the app's "what's running right now" inputs into a single [`TrayStatus`]. Owned by the tray module so the mapping rule lives next to the icon set it drives.
 ///
-/// Priority: reauth (blocks syncing) > problems (sticky until a clean
-/// pass, so they don't flicker with every scheduled pass) > syncing >
-/// all paused > offline > up to date.
+/// Priority: reauth (blocks syncing) > problems (sticky until a clean pass, so they don't flicker with every scheduled pass) > syncing > all paused > offline > up to date.
 pub fn compute_status(
     state: &AppState,
     remotes: &[Remote],
@@ -367,7 +388,7 @@ pub fn compute_status(
             count: syncing.len(),
         };
     }
-    if remotes.iter().all(|r| !r.policy.enabled) {
+    if all_paused(remotes) {
         return TrayStatus::Paused;
     }
     if remotes

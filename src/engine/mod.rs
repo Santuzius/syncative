@@ -50,6 +50,8 @@ pub const NESTED_LINE_PREFIX: &str =
 pub enum Command {
     /// Remotes, their settings or their folders changed in the database.
     Reload,
+    /// Remotes or their settings changed in the database through something other than the window (the tray's or the notification's "Pause all now"): like [`Command::Reload`], and the window reads the remotes again (see [`Snapshot::remotes_version`]).
+    RemotesChanged,
     /// Sync this remote now; queued if a pass is running.
     SyncNow(RemoteId),
     /// Sync every enabled, idle remote now.
@@ -177,6 +179,8 @@ pub struct Snapshot {
     pub uploads: HashMap<RemoteId, UploadStatus>,
     /// How the remotes' intervals apply right now (see [`Command::Cadence`]).
     pub cadence: Cadence,
+    /// Bumped by [`Command::RemotesChanged`].
+    pub remotes_version: u64,
 }
 
 /// One log entry: local `HH:MM:SS` plus the message.
@@ -305,9 +309,9 @@ async fn run(
         }
         // Only Android shows the status from here; the desktop tray reads the snapshots.
         if cfg!(target_os = "android")
-            && let Some(status) = core.take_status_change()
+            && let Some((status, all_paused)) = core.take_status_change()
         {
-            status_changed(&status, core.cadence());
+            status_changed(&status, core.cadence(), all_paused);
         }
         let wake = core.next_due().into_iter().chain(next_snapshot).min();
         let input = match wake {
@@ -327,12 +331,16 @@ async fn run(
 
 /// Shows the summary that changed where the platform wants it: the desktop tray reads the snapshots itself, Android shows it in the sync service's notification.
 #[cfg(target_os = "android")]
-fn status_changed(status: &crate::infrastructure::tray::TrayStatus, cadence: Cadence) {
+fn status_changed(
+    status: &crate::infrastructure::tray::TrayStatus,
+    cadence: Cadence,
+    all_paused: bool,
+) {
     use crate::infrastructure::tray::{TrayStatus, description_for};
     // "Up to date" with the time of the last sync, which Android shows as an age that stays current; the engine only reports changes.
     match status {
         TrayStatus::Done { .. } if cadence == Cadence::HeldOnMetered => {
-            crate::infrastructure::android::show_sync_status("Held (metered)", 0)
+            crate::infrastructure::android::show_sync_status("Held (metered)", 0, all_paused)
         }
         TrayStatus::Done {
             last_sync_ago: Some(ago),
@@ -341,14 +349,23 @@ fn status_changed(status: &crate::infrastructure::tray::TrayStatus, cadence: Cad
             let millis = at
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as i64);
-            crate::infrastructure::android::show_sync_status("Up to date", millis);
+            crate::infrastructure::android::show_sync_status("Up to date", millis, all_paused);
         }
-        _ => crate::infrastructure::android::show_sync_status(&description_for(status), 0),
+        _ => crate::infrastructure::android::show_sync_status(
+            &description_for(status),
+            0,
+            all_paused,
+        ),
     }
 }
 
 #[cfg(not(target_os = "android"))]
-fn status_changed(_status: &crate::infrastructure::tray::TrayStatus, _cadence: Cadence) {}
+fn status_changed(
+    _status: &crate::infrastructure::tray::TrayStatus,
+    _cadence: Cadence,
+    _all_paused: bool,
+) {
+}
 
 /// A pass or an upload of shared files started while none ran (`true`), or the last one ended. On Android the device stays awake in between, so what started finishes even when the screen goes off.
 #[cfg(target_os = "android")]

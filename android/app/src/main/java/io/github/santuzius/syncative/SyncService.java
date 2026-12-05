@@ -23,15 +23,21 @@ public class SyncService extends Service {
     private static final int NOTIFICATION_ID = 1;
     /** Sent to the service by the notification's "Sync all now". */
     private static final String ACTION_SYNC_ALL = "io.github.santuzius.syncative.SYNC_ALL";
+    /** Sent by the notification's "Pause all now" and "Resume all now". */
+    private static final String ACTION_PAUSE_ALL = "io.github.santuzius.syncative.PAUSE_ALL";
+    private static final String ACTION_RESUME_ALL = "io.github.santuzius.syncative.RESUME_ALL";
 
     private static volatile SyncService running;
     private static volatile String status = "Starting…";
     private static volatile long statusSince;
+    private static volatile boolean allPaused;
 
     /** Starts the sync engine without a GUI, unless it already runs. */
     static native void nativeStartEngine();
     /** Starts a sync pass for every remote that can have one. */
     static native void nativeSyncAll();
+    /** Switches automatic sync off (`paused`) or on for every remote. */
+    static native void nativeSetAllPaused(boolean paused);
 
     /** The power mode syncs less often depending on these. */
     static native void nativeConditions(boolean screenOff, boolean charging, boolean batterySaver);
@@ -58,10 +64,11 @@ public class SyncService extends Service {
         nativeConditions(!power.isInteractive(), charging, power.isPowerSaveMode());
     }
 
-    /** Shows `text` as the sync status, with `sinceMillis` (0 for none) as its age, starting the service if needed and allowed. */
-    static void show(Context context, String text, long sinceMillis) {
+    /** Shows `text` as the sync status, with `sinceMillis` (0 for none) as its age, starting the service if needed and allowed. `paused`: every remote is paused, so the notification offers "Resume all now". */
+    static void show(Context context, String text, long sinceMillis, boolean paused) {
         status = text;
         statusSince = sinceMillis;
+        allPaused = paused;
         SyncService service = running;
         if (service != null) {
             context.getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, service.notification());
@@ -100,8 +107,11 @@ public class SyncService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_SYNC_ALL.equals(intent.getAction())) {
+        String action = intent == null ? null : intent.getAction();
+        if (ACTION_SYNC_ALL.equals(action)) {
             nativeSyncAll();
+        } else if (ACTION_PAUSE_ALL.equals(action) || ACTION_RESUME_ALL.equals(action)) {
+            nativeSetAllPaused(ACTION_PAUSE_ALL.equals(action));
         }
         Notification notification = notification();
         if (Build.VERSION.SDK_INT >= 34) {
@@ -125,18 +135,27 @@ public class SyncService extends Service {
         return null;
     }
 
+    /** A button of the notification that sends `action` to the service. */
+    private Notification.Action action(String label, String action) {
+        PendingIntent intent = PendingIntent.getService(this, 0, new Intent(this, SyncService.class).setAction(action), PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_notification), label, intent).build();
+    }
+
     private Notification notification() {
         Bridge.createChannels(this);
-        PendingIntent syncAll = PendingIntent.getService(this, 0, new Intent(this, SyncService.class).setAction(ACTION_SYNC_ALL), PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this, Bridge.CHANNEL_SYNC)
+        Notification.Builder builder = new Notification.Builder(this, Bridge.CHANNEL_SYNC)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(status)
                 .setContentIntent(Bridge.openApp(this))
-                .addAction(new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_notification), "Sync all now", syncAll).build())
                 .setOngoing(true)
                 .setWhen(statusSince)
                 .setShowWhen(statusSince != 0)
-                .setCategory(Notification.CATEGORY_SERVICE)
-                .build();
+                .setCategory(Notification.CATEGORY_SERVICE);
+        if (allPaused) {
+            builder.addAction(action("Resume all now", ACTION_RESUME_ALL));
+        } else {
+            builder.addAction(action("Sync all now", ACTION_SYNC_ALL)).addAction(action("Pause all now", ACTION_PAUSE_ALL));
+        }
+        return builder.build();
     }
 }

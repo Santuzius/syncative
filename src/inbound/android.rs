@@ -35,6 +35,26 @@ extern "system" fn Java_io_github_santuzius_syncative_SyncService_nativeSyncAll(
     }
 }
 
+/// Called by `SyncService` when "Pause all now" or "Resume all now" in its notification is tapped.
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_santuzius_syncative_SyncService_nativeSetAllPaused(
+    _: EnvUnowned,
+    _: JClass,
+    paused: jboolean,
+) {
+    // The database calls block; keep them off the service's main thread.
+    std::thread::spawn(move || {
+        let Some(repo) = crate::repository() else {
+            return;
+        };
+        if let Err(err) =
+            crate::util::await_future(crate::services::pause::set_all_paused(&*repo, paused))
+        {
+            eprintln!("syncative: couldn't pause or resume the remotes: {err}");
+        }
+    });
+}
+
 /// Called by `SyncService` when the screen goes off or on, the charger is plugged in or out, or Android's battery saver toggles: the power mode decides how often to sync (see [`crate::services::preferences::power`]).
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_santuzius_syncative_SyncService_nativeConditions(

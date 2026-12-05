@@ -194,9 +194,9 @@ public final class Bridge {
         context.getSystemService(NotificationManager.class).notify(text.hashCode(), notification);
     }
 
-    /** The one-line sync status: starts the sync service with it, or updates the service's notification. `sinceMillis` (0 for none) is shown as the status's age. */
-    public static void showSyncStatus(Context context, String text, long sinceMillis) {
-        SyncService.show(context, text, sinceMillis);
+    /** The one-line sync status: starts the sync service with it, or updates the service's notification. `sinceMillis` (0 for none) is shown as the status's age; with `allPaused` the notification offers "Resume all now". */
+    public static void showSyncStatus(Context context, String text, long sinceMillis, boolean allPaused) {
+        SyncService.show(context, text, sinceMillis, allPaused);
     }
 
     /** Starts the sync service, or stops it, after "Run in background" was switched. */

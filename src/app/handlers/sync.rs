@@ -26,15 +26,26 @@ impl SyncativeApp {
             let content = self.build_log_content(sd_id);
             self.sync_dir_log_content.insert(sd_id, content);
         }
+        // Paused or resumed from the tray or Android's notification.
+        let remotes = if old.remotes_version == self.snapshot.remotes_version {
+            Task::none()
+        } else {
+            let repo = self.repo.clone();
+            Task::perform(
+                async move { repo.list_remotes().await.unwrap_or_default() },
+                Message::RemotesLoaded,
+            )
+        };
         // A pass can create leftovers (a synced sub-folder that now belongs to another folder) or record new files under an exclusion.
         if old.passes_finished != self.snapshot.passes_finished {
             return Task::batch([
+                remotes,
                 self.run_deferred_clean(),
                 self.refresh_exclusions(),
                 self.reload_changing_folders(),
             ]);
         }
-        Task::none()
+        remotes
     }
 
     /// After a pass, read the folders again of each remote with a mode change waiting (see [`crate::domain::sync::SyncDir::pending`]): the pass applied it or dropped it.

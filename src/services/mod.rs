@@ -6,6 +6,7 @@ pub mod file_manager_menu;
 pub mod leftovers;
 pub mod nested_link;
 pub mod network;
+pub mod pause;
 pub mod preferences;
 pub mod remote_lifecycle;
 pub mod share;

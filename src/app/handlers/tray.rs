@@ -23,6 +23,7 @@ impl SyncativeApp {
         self.tray_tx = Some(tx);
         self.tray_hint_open = !crate::services::preferences::appearance::tray_hint_seen();
         self.last_tray_status = None;
+        self.last_tray_paused = None;
         self.push_tray_theme();
         self.push_tray_status();
         Task::none()
@@ -125,6 +126,20 @@ impl SyncativeApp {
                 Task::none()
             }
             TrayAction::SyncAll => self.handle_refresh_all(),
+            TrayAction::SetAllPaused(paused) => {
+                let repo = self.repo.clone();
+                // The engine reads the remotes again, and its snapshot has the window do the same.
+                Task::perform(
+                    async move {
+                        if let Err(err) =
+                            crate::services::pause::set_all_paused(&*repo, paused).await
+                        {
+                            eprintln!("syncative: couldn't pause or resume the remotes: {err}");
+                        }
+                    },
+                    |()| Message::PolicySaved,
+                )
+            }
             TrayAction::Quit => self.handle_quit(),
         }
     }
@@ -171,6 +186,12 @@ impl SyncativeApp {
                 && tx.try_send(TrayUpdate::Status(status.clone())).is_ok()
             {
                 self.last_tray_status = Some(status);
+            }
+            let paused = tray::all_paused(&self.remotes);
+            if self.last_tray_paused != Some(paused)
+                && tx.try_send(TrayUpdate::AllPaused(paused)).is_ok()
+            {
+                self.last_tray_paused = Some(paused);
             }
         }
     }

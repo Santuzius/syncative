@@ -109,7 +109,10 @@ pub(crate) struct Core {
     log_versions: HashMap<SyncDirId, u64>,
     conflicts_version: u64,
     passes_finished: u64,
-    last_status: Option<TrayStatus>,
+    /// See [`Snapshot::remotes_version`].
+    remotes_version: u64,
+    /// The summary and whether every remote is paused, as last shown.
+    last_status: Option<(TrayStatus, bool)>,
     /// See [`Command::Cadence`].
     cadence: Cadence,
     /// See [`Command::Online`].
@@ -173,6 +176,7 @@ impl Core {
             log_versions: HashMap::new(),
             conflicts_version: 0,
             passes_finished: 0,
+            remotes_version: 0,
             last_status: None,
             cadence: Cadence::Full,
             offline: false,
@@ -244,6 +248,10 @@ impl Core {
     async fn handle_command(&mut self, command: Command) {
         match command {
             Command::Reload => self.reload().await,
+            Command::RemotesChanged => {
+                self.remotes_version += 1;
+                self.reload().await;
+            }
             Command::SyncNow(id) => self.sync_now(id),
             Command::SyncAll => {
                 if self.offline {
@@ -1013,6 +1021,7 @@ impl Core {
             usage: self.usage.clone(),
             uploads: self.upload_status(),
             cadence: self.cadence,
+            remotes_version: self.remotes_version,
         }
     }
 
@@ -1204,8 +1213,8 @@ impl Core {
         }
     }
 
-    /// The one-line summary, when it differs from the last call's. A remote uploading shared files counts as syncing.
-    pub fn take_status_change(&mut self) -> Option<TrayStatus> {
+    /// The one-line summary and whether every remote is paused (which turns "Pause all now" into "Resume all now"), when either differs from the last call's. A remote uploading shared files counts as syncing.
+    pub fn take_status_change(&mut self) -> Option<(TrayStatus, bool)> {
         let mut syncing = self.syncing.clone();
         syncing.extend(
             self.uploads
@@ -1214,7 +1223,10 @@ impl Core {
                 .map(|j| j.upload.remote_id),
         );
         syncing.extend(self.state.remotes_with_transfers());
-        let status = tray::compute_status(&self.state, &self.remotes, &syncing, &self.last_sync_at);
+        let status = (
+            tray::compute_status(&self.state, &self.remotes, &syncing, &self.last_sync_at),
+            tray::all_paused(&self.remotes),
+        );
         if self.last_status.as_ref() == Some(&status) {
             return None;
         }
