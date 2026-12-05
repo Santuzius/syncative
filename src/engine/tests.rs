@@ -948,3 +948,21 @@ async fn drive_log_names_files_only_when_detailed(detailed: bool) {
     ]);
     assert_eq!(rig.log(D1), expected);
 }
+
+/// On Android a remote with only network drives syncs until a pass went through, then only on "Sync now": its drives ask the remote for changes when another app lists them. A remote with a synced folder keeps its interval.
+#[tokio::test]
+async fn a_remote_with_only_network_drives_syncs_on_demand_once_a_pass_went_through() {
+    let mut rig = rig().await;
+    rig.core.drives_on_demand = || true;
+    rig.repo.sync_dirs.lock().unwrap()[0].mode = crate::domain::sync::SyncMode::NetworkDrive;
+    rig.core.reload().await;
+    let remotes = rig.repo.remotes.lock().unwrap().clone();
+    let end = |verdict| Input::PassFinished(R1, super::PassEnd::without_folders(verdict));
+
+    assert!(rig.core.interval(&remotes[0]).is_some());
+    rig.core.handle(end(super::PassVerdict::Clean)).await;
+    assert_eq!(rig.core.interval(&remotes[0]), None);
+    assert!(rig.core.interval(&remotes[1]).is_some());
+    rig.core.handle(end(super::PassVerdict::Aborted)).await;
+    assert!(rig.core.interval(&remotes[0]).is_some());
+}

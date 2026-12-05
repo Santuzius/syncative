@@ -9,6 +9,8 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"syncative/go/rclone/changes"
 	"syncative/go/rclone/dav"
@@ -32,6 +34,8 @@ type mountState struct {
 	token string
 	// tags: the ETags seen of folders by path from the remote's root, for WebDAV.
 	tags map[string]string
+	// polledAt: when the last poll started, in nanoseconds since 1970.
+	polledAt atomic.Int64
 }
 
 func init() {
@@ -49,6 +53,11 @@ func rcMountPoll(ctx context.Context, in rc.Params) (rc.Params, error) {
 		return nil, err
 	}
 	reset, _ := in.GetBool("reset")
+	return pollMount(ctx, fsString, reset)
+}
+
+// pollMount has the mount of `fsString` forget what changed on the remote since its last poll; `reset` starts anew. See syncative/mount-poll.
+func pollMount(ctx context.Context, fsString string, reset bool) (rc.Params, error) {
 	// The VFS pins its backend in rclone's cache, so this is the mount's own, with the directory cache the change log reports through.
 	f, err := cache.Get(ctx, fsString)
 	if err != nil && !errors.Is(err, fs.ErrorIsFile) {
@@ -72,6 +81,7 @@ func rcMountPoll(ctx context.Context, in rc.Params) (rc.Params, error) {
 	mounts.Unlock()
 	state.mu.Lock()
 	defer state.mu.Unlock()
+	state.polledAt.Store(time.Now().UnixNano())
 	// After the VFS forgot what changed: files the cache holds that left the remote go into the local trash.
 	followTrash := func(files, dirs []string) error {
 		if wrapper == nil || !wrapper.FollowRemote(ctx, files, dirs) {
@@ -215,4 +225,20 @@ func pollFolderTags(ctx context.Context, forget *rc.Call, fsString, remote, root
 		state.tags[dir] = tag
 	}
 	return changed, dirs, nil
+}
+
+// listPollAge: a listing of Android's document provider asks the remote for changes when the drive's last poll is older than this, so going from folder to folder costs one request, not one per folder.
+const listPollAge = 30 * time.Second
+
+// pollStale polls the mount of `fsString` before a listing, unless a poll started less than listPollAge ago; `started` (its VFS started just now) starts the change log anew. On Android the folder is read only when another app lists it, so it is polled then instead of at each pass. A failed poll leaves the listing to the VFS's cache.
+func pollStale(ctx context.Context, fsString string, started bool) {
+	mounts.Lock()
+	state := mounts.byFs[fsString]
+	mounts.Unlock()
+	if !started && state != nil && time.Since(time.Unix(0, state.polledAt.Load())) < listPollAge {
+		return
+	}
+	if _, err := pollMount(ctx, fsString, started || state == nil); err != nil {
+		fs.Debugf(nil, "network drive %s: polling before a listing: %v", fsString, err)
+	}
 }

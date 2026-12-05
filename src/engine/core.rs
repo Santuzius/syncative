@@ -39,8 +39,10 @@ use super::{
 pub(crate) const UPLOAD_TRIES: u32 = 3;
 /// Wait before a failed upload is tried again, times the tries so far.
 const UPLOAD_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
-/// How often the network drives are asked whether they move files, while there are any.
+/// How often the network drives are asked whether they move files while one does.
 const DRIVE_CHECK: std::time::Duration = std::time::Duration::from_secs(1);
+/// How many checks in a row must find the network drives idle before they are no longer asked: a transfer shows in rclone's lists a moment after the drive reported it starting.
+const DRIVE_IDLE_CHECKS: u8 = 3;
 /// Wait before a file that changed during its upload goes up again, so a save in progress can finish.
 const UPLOAD_SETTLE: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -127,8 +129,14 @@ pub(crate) struct Core {
     uploads: Vec<UploadJob>,
     /// When the network drives are asked next.
     next_drive_check: Instant,
+    /// While the network drives are asked every [`DRIVE_CHECK`]: how many checks in a row found them idle. `None` while they wait for a drive to start moving a file ([`Input::DriveActivity`]).
+    drive_idle_checks: Option<u8>,
     /// What each network drive moved since it was last idle, for its log (see [`Core::log_drive`]).
     drive_logs: HashMap<SyncDirId, DriveLog>,
+    /// Remotes whose last pass went through, so on Android their network drives are attached (see [`Core::interval`]).
+    drives_ready: HashSet<RemoteId>,
+    /// Whether network drives ask the remote for changes when they are listed instead of at each pass, as on Android; a function so tests choose.
+    pub(super) drives_on_demand: fn() -> bool,
     /// Whether the detailed log is on, which keeps every action's line in the log; a function so tests choose without the global switch.
     pub(super) detailed_log: fn() -> bool,
 }
@@ -185,7 +193,11 @@ impl Core {
             usage_failed: HashSet::new(),
             uploads: Vec::new(),
             next_drive_check: Instant::now(),
+            // A first check notes what the drives moved before, which isn't logged.
+            drive_idle_checks: Some(0),
             drive_logs: HashMap::new(),
+            drives_ready: HashSet::new(),
+            drives_on_demand: || cfg!(target_os = "android"),
             detailed_log: crate::infrastructure::stderr_capture::detailed,
         }
     }
@@ -197,6 +209,10 @@ impl Core {
             Input::PassFinished(id, end) => self.finish_pass(id, end),
             Input::Usage(id, usage) => self.record_usage(id, usage),
             Input::Uploaded { dir, file, result } => self.uploaded(&dir, file, result),
+            Input::DriveActivity => {
+                self.drive_idle_checks = Some(0);
+                self.next_drive_check = Instant::now();
+            }
         }
     }
 
@@ -331,8 +347,16 @@ impl Core {
         }
     }
 
-    /// A remote's interval under the current cadence; `None` while held.
-    fn interval(&self, remote: &Remote) -> Option<std::time::Duration> {
+    /// A remote's interval under the current cadence; `None` while held, and on Android for a remote with only network drives once a pass went through (see [`network_drive::drives_only`]).
+    pub(super) fn interval(&self, remote: &Remote) -> Option<std::time::Duration> {
+        if (self.drives_on_demand)()
+            && self.drives_ready.contains(&remote.id)
+            && network_drive::drives_only(
+                self.sync_dirs.iter().filter(|d| d.remote_id == remote.id),
+            )
+        {
+            return None;
+        }
         self.cadence.interval(remote.policy.interval.duration())
     }
 
@@ -362,6 +386,7 @@ impl Core {
             }
             self.state.remove_remote(gone.id);
             self.last_sync_at.remove(&gone.id);
+            self.drives_ready.remove(&gone.id);
             self.refresh_requested_after.remove(&gone.id);
             self.resolutions.remove(&gone.id);
             self.usage.remove(&gone.id);
@@ -440,6 +465,13 @@ impl Core {
                 }
             }
         }
+        // A new drive's first check notes what it moved before, which isn't logged.
+        let new_drive = sync_dirs
+            .iter()
+            .any(|d| d.mode == SyncMode::NetworkDrive && !self.drive_logs.contains_key(&d.id));
+        if new_drive && self.drive_idle_checks.is_none() {
+            self.drive_idle_checks = Some(0);
+        }
         self.remotes = remotes;
         self.sync_dirs = sync_dirs;
     }
@@ -487,8 +519,11 @@ impl Core {
         }
     }
 
-    /// Ask the network drives whether they move files, at most every [`DRIVE_CHECK`], and show it on their folders.
+    /// Ask the network drives whether they move files, every [`DRIVE_CHECK`] from when one started moving a file until they are idle again, and show it on their folders.
     fn check_drives(&mut self, now: Instant) {
+        let Some(idle_checks) = self.drive_idle_checks else {
+            return;
+        };
         if now < self.next_drive_check {
             return;
         }
@@ -530,6 +565,12 @@ impl Core {
         self.state.set_transfers(&transfers);
         self.drive_logs
             .retain(|id, _| reports.iter().any(|(d, _, _)| d.id == *id));
+        let idle = reports.iter().all(|(_, _, report)| report.files.is_empty());
+        self.drive_idle_checks = match idle {
+            false => Some(0),
+            true if idle_checks + 1 >= DRIVE_IDLE_CHECKS => None,
+            true => Some(idle_checks + 1),
+        };
         for (sync_dir, remote_id, report) in reports {
             self.log_drive(&sync_dir, remote_id, &report);
         }
@@ -671,11 +712,12 @@ impl Core {
                 )
             })
             .min();
-        let drives = self
-            .sync_dirs
-            .iter()
-            .any(|d| d.mode == SyncMode::NetworkDrive)
-            .then_some(self.next_drive_check);
+        let drives = (self.drive_idle_checks.is_some()
+            && self
+                .sync_dirs
+                .iter()
+                .any(|d| d.mode == SyncMode::NetworkDrive))
+        .then_some(self.next_drive_check);
         [pass, retry, drives].into_iter().flatten().min()
     }
 
@@ -745,6 +787,11 @@ impl Core {
             self.state.went_offline();
         }
         self.last_sync_at.insert(id, Instant::now());
+        if verdict == PassVerdict::Clean {
+            self.drives_ready.insert(id);
+        } else {
+            self.drives_ready.remove(&id);
+        }
         match verdict {
             PassVerdict::Clean => self.state.on_clean_pass(id),
             // Linear backoff: skip N cycles after the N-th consecutive degraded pass; resets with the first clean one. Rclone already backs off exponentially; this just stops us hammering.

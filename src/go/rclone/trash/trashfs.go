@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"syncative/go/rclone/driveactivity"
 	"syncative/go/rclone/modtime"
 
 	"github.com/rclone/rclone/backend/overview"
@@ -239,6 +240,7 @@ func (f *Fs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options .
 	if f.hidden(src.Remote()) {
 		return nil, fs.ErrorPermissionDenied
 	}
+	driveactivity.Started()
 	o, err := f.inner.Put(ctx, in, src, options...)
 	if err != nil {
 		return nil, err
@@ -255,6 +257,7 @@ func (f *Fs) PutStream(ctx context.Context, in io.Reader, src fs.ObjectInfo, opt
 	if put == nil || f.hidden(src.Remote()) {
 		return nil, fs.ErrorPermissionDenied
 	}
+	driveactivity.Started()
 	o, err := put(ctx, in, src, options...)
 	if err != nil {
 		return nil, err
@@ -520,3 +523,15 @@ var (
 	_ fs.IDer            = (*wrappedObject)(nil)
 	_ fs.ObjectUnWrapper = (*trashObject)(nil)
 )
+
+// Open reads the file from the remote, as the mount's cache does to download it.
+func (o *wrappedObject) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadCloser, error) {
+	driveactivity.Started()
+	return o.Object.Open(ctx, options...)
+}
+
+// Update uploads new content of the file.
+func (o *wrappedObject) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) error {
+	driveactivity.Started()
+	return o.Object.Update(ctx, in, src, options...)
+}

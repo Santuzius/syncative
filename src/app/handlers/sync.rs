@@ -81,6 +81,16 @@ impl SyncativeApp {
         if !self.is_schedulable(id) {
             return None;
         }
+        // Android's network drives ask the remote for changes when they are listed, not at an interval.
+        if cfg!(target_os = "android")
+            && crate::engine::network_drive::drives_only(
+                self.all_known_sync_dirs
+                    .iter()
+                    .filter(|d| d.remote_id == id),
+            )
+        {
+            return None;
+        }
         let remote = self.remotes.iter().find(|r| r.id == id)?;
         let interval = self
             .snapshot

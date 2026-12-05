@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"syncative/go/rclone/driveactivity"
 	"syncative/go/rclone/modtime"
 
 	"github.com/rclone/rclone/fs"
@@ -84,6 +85,8 @@ func docVFS(ctx context.Context, fsString string) (*vfs.VFS, bool, error) {
 	docs.Lock()
 	docs.vfses[fsString] = v
 	docs.Unlock()
+	// It may have queued files an earlier process left unuploaded.
+	driveactivity.Started()
 	return v, true, nil
 }
 
@@ -148,6 +151,15 @@ func entry(name string, info os.FileInfo) rc.Params {
 }
 
 func rcDocList(ctx context.Context, in rc.Params) (rc.Params, error) {
+	fsString, err := in.GetString("fs")
+	if err != nil {
+		return nil, err
+	}
+	_, started, err := docVFS(ctx, fsString)
+	if err != nil {
+		return nil, err
+	}
+	pollStale(ctx, fsString, started)
 	v, p, err := fsAndPath(ctx, in, "path")
 	if err != nil {
 		return nil, err
@@ -284,6 +296,8 @@ func rcDocOpen(ctx context.Context, in rc.Params) (rc.Params, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Reading downloads the file into the cache; a written file uploads on close.
+	driveactivity.Started()
 	docs.Lock()
 	docs.next++
 	id := docs.next
@@ -334,6 +348,7 @@ func rcDocClose(ctx context.Context, in rc.Params) (rc.Params, error) {
 	docs.Lock()
 	delete(docs.handles, id)
 	docs.Unlock()
+	driveactivity.Started()
 	return rc.Params{}, h.Close()
 }
 

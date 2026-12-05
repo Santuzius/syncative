@@ -7,6 +7,8 @@ import (
 	"errors"
 	"slices"
 
+	"syncative/go/rclone/driveactivity"
+
 	"github.com/rclone/rclone/fs/accounting"
 	"github.com/rclone/rclone/fs/cache"
 	"github.com/rclone/rclone/fs/rc"
@@ -19,6 +21,12 @@ func init() {
 		Fn:    rcDriveTransfers,
 		Title: "Which files the network drives download and upload right now, and which finished.",
 		Help:  `Parameters: fs, the drives' "remote:path" as mounted, a list. Returns drives: per fs with files on their way or finished, files, each with name (its path in the drive) and upload (false for a download); finished, the transfers among rclone's last completed ones, each with name, upload, error (empty when it went through) and at (when it ended, in nanoseconds since 1970); and moving, whether a file moves now rather than only waiting in the upload queue (as when offline).`,
+	})
+	rc.Add(rc.Call{
+		Path:  "syncative/drive-wait",
+		Fn:    rcDriveWait,
+		Title: "Wait until a network drive starts moving a file.",
+		Help:  `No parameters. Returns once a network drive opened a file of the remote to download it or started an upload since the last call returned; a caller then asks syncative/drive-transfers until the drives are idle again.`,
 	})
 }
 
@@ -122,4 +130,8 @@ func finishedFiles(transferred []accounting.TransferSnapshot, name string) []fin
 		finished = append(finished, file)
 	}
 	return finished
+}
+
+func rcDriveWait(ctx context.Context, _ rc.Params) (rc.Params, error) {
+	return rc.Params{}, driveactivity.Wait(ctx)
 }

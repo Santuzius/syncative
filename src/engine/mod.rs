@@ -136,6 +136,8 @@ pub(crate) enum Input {
         file: std::path::PathBuf,
         result: Result<String, self::core::UploadFailure>,
     },
+    /// A network drive started moving a file (see [`network_drive::watch_activity`]): ask the drives for their transfers until they are idle again.
+    DriveActivity,
 }
 
 /// Shared files on their way to a remote, as its state shows them.
@@ -258,6 +260,8 @@ fn spawn(
     let _ = tx.send(Input::Command(Command::Cadence(
         crate::services::preferences::power::current_cadence(),
     )));
+    let activity = tx.clone();
+    network_drive::watch_activity(move || activity.send(Input::DriveActivity).is_ok());
     // Shared files whose upload a quit or a killed process cut short.
     for upload in crate::services::share::pending(&crate::util::get_data_dir()) {
         let _ = tx.send(Input::Command(Command::Upload(upload.dir)));

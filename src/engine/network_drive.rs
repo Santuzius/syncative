@@ -207,6 +207,38 @@ impl DriveReport {
     }
 }
 
+/// Whether a remote whose folders are `dirs` has only network drives, and at least one. On Android such a remote syncs only until a pass went through, and on "Sync now": its drives ask the remote for changes when another app lists them (`pollStale` in `src/go/rclone/netdrive/poll.go`), not at the remote's interval.
+pub fn drives_only<'a>(dirs: impl IntoIterator<Item = &'a SyncDir>) -> bool {
+    let mut any = false;
+    for dir in dirs {
+        if dir.mode != SyncMode::NetworkDrive {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
+/// Call `started` each time a network drive starts moving a file: it opens a file of the remote to download it or starts an upload (`src/go/rclone/driveactivity`). Runs on a thread of its own that waits in the Go library and stops when `started` returns false.
+pub fn watch_activity(started: impl Fn() -> bool + Send + 'static) {
+    let spawned = std::thread::Builder::new()
+        .name("syncative-drive-watch".to_owned())
+        .spawn(move || {
+            loop {
+                if let Err(err) = syncative_go::rpc("syncative/drive-wait", "{}".to_owned()) {
+                    eprintln!("syncative: stopped waiting for network drive transfers: {err}");
+                    return;
+                }
+                if !started() {
+                    return;
+                }
+            }
+        });
+    if let Err(err) = spawned {
+        eprintln!("syncative: couldn't wait for network drive transfers: {err}");
+    }
+}
+
 /// The network drives among `drives` (each as [`mount_fs`] names it) that move files right now, by that name; empty when rclone can't say.
 pub fn transfers(drives: &[String]) -> HashMap<String, DriveReport> {
     let input = serde_json::json!({ "fs": drives });
