@@ -95,8 +95,7 @@ impl ProviderKind {
     pub fn is_beta(self) -> bool {
         matches!(
             self,
-            Self::Dropbox
-                | Self::Jottacloud
+            Self::Jottacloud
                 | Self::Nextcloud
                 | Self::OneDrive
                 | Self::Local

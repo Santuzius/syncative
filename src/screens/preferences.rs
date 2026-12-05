@@ -547,7 +547,6 @@ mod tests {
         assert_eq!(
             super::beta_features(),
             [
-                "Dropbox integration",
                 "OneDrive integration",
                 "MEGA integration",
                 "Filen integration",

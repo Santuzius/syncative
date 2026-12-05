@@ -3,7 +3,7 @@
   <img alt="Syncative: your files, just in sync. Proton Drive, Google Drive, Linux, Android" src="assets/syncative-banner-wide.svg">
 </picture>
 
-Two-way file sync between folders on your Linux computer or Android phone and Google Drive or Proton Drive.
+Two-way file sync between folders on your Linux computer or Android phone and Google Drive, Proton Drive or Dropbox.
 
 <p>
   <a href="https://github.com/Santuzius/syncative#appimage"><img src="assets/badge-appimage.svg" alt="Download as an AppImage" height="56"></a>
@@ -31,8 +31,8 @@ Two-way file sync between folders on your Linux computer or Android phone and Go
 3. **Add a remote:** click *Add remote* and choose the provider.
    - **Proton Drive:** just sign in normally.
    - **Google Drive:** needs your own OAuth client ID, which takes a few minutes in the Google Cloud console ([rclone's guide](https://rclone.org/drive/#making-your-own-client-id)). In the consent screen's **Branding** settings, enter [`https://github.com/Santuzius/syncative/blob/main/PRIVACY.md`](./PRIVACY.md) as **Application privacy policy link** and your own website or social media profile as **Application home page**, e.g. `https://t.me/YourTelegramName`. Then paste client ID and secret into Syncative, click *Connect* and grant access in your browser.
+   - **Dropbox:** click *Connect* and grant access in your browser.
    - Some providers are also available as beta features 🧪. Check *Preferences* -> *Beta features* to enable them. Currently available as beta:
-     - **Dropbox** 🧪: click *Connect* and grant access in your browser
      - **OneDrive** 🧪: click *Connect* and sign in with your Microsoft account in your browser
      - **MEGA** 🧪: e-mail, password and, if the account uses it, the 2FA code
      - **Nextcloud** 🧪
