@@ -53,10 +53,10 @@ github.com/PuerkitoBio/goquery v1.12.0 h1:pAcL4g3WRXekcB9AU/y1mbKez2dbY2AajVhtkO
 github.com/PuerkitoBio/goquery v1.12.0/go.mod h1:802ej+gV2y7bbIhOIoPY5sT183ZW0YFofScC4q/hIpQ=
 github.com/Santuzius/filen-sdk-go v0.0.0-20261129165001-99f0b386549f h1:uIoj5yDE0B+TEsoXMiNFsiJSEG4Jveg3I+cCOEMbYHw=
 github.com/Santuzius/filen-sdk-go v0.0.0-20261129165001-99f0b386549f/go.mod h1:04cb5JPPtQcG/jnqPWHF3bBmea8mJqC94vjosc7BzJA=
-github.com/Santuzius/go-mega v0.0.0-20261128174446-9ee1a0ae0716 h1:+0iMmk5KDPbOl28iZiYtJTukglKRJgPj2GjepcnAwVw=
-github.com/Santuzius/go-mega v0.0.0-20261128174446-9ee1a0ae0716/go.mod h1:BF/l2jNyK+2h/BJZ7VLMAz6m/IWjA2F67gTjV1C/+Bo=
-github.com/Santuzius/rclone v1.76.0-syncative.6.0.20261129215600-f2d528a03a80 h1:rw8KXHjJ5B6SdQIFerqZWgh90azVq31CHnTG7710Hig=
-github.com/Santuzius/rclone v1.76.0-syncative.6.0.20261129215600-f2d528a03a80/go.mod h1:3XRlRP1UKSTuWpVEAZiUQbnC+9wtojM/XEiV8SjjC78=
+github.com/Santuzius/go-mega v0.0.0-20261206115734-79589ab3ee3e h1:bxLth+WikTNfPJrbOZJpEEX5CRohT8gYuMNLAxmd/xM=
+github.com/Santuzius/go-mega v0.0.0-20261206115734-79589ab3ee3e/go.mod h1:BF/l2jNyK+2h/BJZ7VLMAz6m/IWjA2F67gTjV1C/+Bo=
+github.com/Santuzius/rclone v1.76.0-syncative.6.0.20261206115809-02755c358d7e h1:3eSxEB74IbksRPK9FA2f1ZcXPbVqy7KOUog2d5Xhk04=
+github.com/Santuzius/rclone v1.76.0-syncative.6.0.20261206115809-02755c358d7e/go.mod h1:ucBR5Bjtd6u1uGByCU86XfxEhurtdIBI7qH4dN2WQcQ=
 github.com/a1ex3/zstd-seekable-format-go/pkg v0.10.0 h1:iLDOF0rdGTrol/q8OfPIIs5kLD8XvA2q75o6Uq/tgak=
 github.com/a1ex3/zstd-seekable-format-go/pkg v0.10.0/go.mod h1:DrEWcQJjz7t5iF2duaiyhg4jyoF0kxOD6LtECNGkZ/Q=
 github.com/aalpar/deheap v1.1.2 h1:MABHLcnjqsffb8GLkUFDigqpBBxOMz0DoKM9QfELeTw=

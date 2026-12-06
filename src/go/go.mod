@@ -125,13 +125,13 @@ replace github.com/ProtonMail/go-proton-api => ./proton/api
 replace github.com/go-resty/resty/v2 => github.com/ProtonMail/resty/v2 v2.0.0-20250929142426-e3dc6308c80b
 
 // Syncative's fork exports the one-off change-log query of drive, dropbox and onedrive (rclone/changes.go, rclone/onedrive.go) and drive's Untrash (rclone/trashbin.go), drive retries a refused access token after renewing it, and mega keeps modification times, fingerprints and versions and exports the change log of the event stream (rclone/changes/mega.go), and filen reports SHA-512 and exports the event log (rclone/changes/filen.go), and koofr follows the event stream for the change log (rclone/changes/changes.go); see doc/packaging/release.md.
-replace github.com/rclone/rclone => github.com/Santuzius/rclone v1.76.0-syncative.6.0.20261129215600-f2d528a03a80
+replace github.com/rclone/rclone => github.com/Santuzius/rclone v1.76.0-syncative.6.0.20261206115809-02755c358d7e
 
 // gopenpgp's -proton release needs Proton's build of go-crypto (FlagForward), but rclone asks for upstream v1.5.2, which Go ranks above v1.5.2-proton.
 replace github.com/ProtonMail/go-crypto => github.com/ProtonMail/go-crypto v1.5.2-proton
 
 // Syncative's fork writes and reads MEGA's file fingerprint (modification time and content CRCs), keeps every attribute on rename and uploads changes as versions; see doc/providers/mega.md.
-replace github.com/t3rm1n4l/go-mega => github.com/Santuzius/go-mega v0.0.0-20261128174446-9ee1a0ae0716
+replace github.com/t3rm1n4l/go-mega => github.com/Santuzius/go-mega v0.0.0-20261206115734-79589ab3ee3e
 
 // Syncative's fork reads and writes the SHA-512 hash that Filen's own apps store, next to BLAKE3; see doc/providers/new-providers.md.
 replace github.com/FilenCloudDienste/filen-sdk-go => github.com/Santuzius/filen-sdk-go v0.0.0-20261129165001-99f0b386549f

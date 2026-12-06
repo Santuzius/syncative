@@ -41,7 +41,7 @@ let
       inherit version;
       src = fullSrc;
       modRoot = "src/go";
-      vendorHash = "sha256-jEeHFl5EkMPW/9vh5feI4cI9Yfp07YRzkG6n4TN8dwA=";
+      vendorHash = "sha256-f1Z9NsrwQfYWuO4DpQoy2/DmhsaAYyAYRfuOX+4yapo=";
     }).goModules;
 
   # Shared by the dependency build and the package, so the package can reuse the dependencies' target directory.
