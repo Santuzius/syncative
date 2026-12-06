@@ -413,13 +413,14 @@ impl HashKind {
 
 /// A file that changed on both sides since the last sync, or that exists on both sides with different content before it was ever synced. Nothing is transferred for it until the user picks a version; every pass detects it again, so resolving it by hand (deleting or replacing one copy) also clears it.
 /// Also a symbolic link in the local folder (`link` is set): Syncative can't sync a link, so the user replaces it with what it points to or leaves it out of the sync.
+/// Also a name that differs from another one only in case on a side that keeps case apart, while the other side can't (`case` is set): the user renames it or leaves it out of the sync.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conflict {
     pub local_path: String,
     pub remote_path: String,
-    /// For a link: the link's own time, and the size of the file behind it.
+    /// For a link: the link's own time, and the size of the file behind it. For a case clash: the item held back, on whichever side holds it.
     pub local: FileDetails,
-    /// `None` only for a link with nothing of its name on the remote.
+    /// `None` only for a link with nothing of its name on the remote, and for a case clash.
     pub remote: Option<FileDetails>,
     /// Timestamps the sync engine compares (local mtime, remote listing time), in Unix seconds. A [`Resolution`] only applies while both are unchanged.
     pub local_stamp: i64,
@@ -428,6 +429,42 @@ pub struct Conflict {
     pub first_sync: bool,
     /// The local path is a symbolic link.
     pub link: Option<Link>,
+    /// The name differs from another one only in case, see [`CaseClash`].
+    pub case: Option<CaseClash>,
+}
+
+/// What a conflict asks the user about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConflictTopic {
+    /// Which of two versions of a file to keep.
+    Versions,
+    /// What to do with a symbolic link.
+    Link,
+    /// What to do with a name that differs from another one only in case.
+    Case,
+}
+
+impl Conflict {
+    pub fn topic(&self) -> ConflictTopic {
+        if self.link.is_some() {
+            ConflictTopic::Link
+        } else if self.case.is_some() {
+            ConflictTopic::Case
+        } else {
+            ConflictTopic::Versions
+        }
+    }
+}
+
+/// A name that differs from `kept` only in case, on the side that keeps case apart. The other side ignores case and can hold only one of them, so `kept` syncs and this one waits until the user renames it or leaves it out of the sync. The conflict's paths and `local` details are the held item's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CaseClash {
+    /// The remote path of the name that syncs.
+    pub kept: String,
+    pub kept_details: FileDetails,
+    /// Whether both names are in the local folder (the remote ignores case), else on the remote (this folder ignores case).
+    pub local: bool,
+    pub is_dir: bool,
 }
 
 /// A symbolic link in a sync folder, as the conflict dialog shows it.
@@ -460,6 +497,8 @@ pub enum ConflictChoice {
     KeepBoth { local_name: String },
     /// Put a copy of what the link points to in place of a symbolic link, or remove a broken link; the next pass syncs the result like any new file.
     ReplaceLink,
+    /// Rename the item a case clash holds back to `name` (same folder, as it would be on the remote), on the side that holds it; the next pass syncs it under that name.
+    RenameClash { name: String },
 }
 
 /// A choice waiting for the next sync pass. Dropped unused if the file changed again since the dialog showed it.

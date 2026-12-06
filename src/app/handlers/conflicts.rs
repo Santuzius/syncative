@@ -66,9 +66,7 @@ impl SyncativeApp {
         let shown = &list[position];
         let others = list
             .iter()
-            .filter(|c| {
-                c.remote_path != shown.remote_path && c.link.is_some() == shown.link.is_some()
-            })
+            .filter(|c| c.remote_path != shown.remote_path && c.topic() == shown.topic())
             .count();
         self.conflict_dialog = Some(conflict::Dialog::new(
             remote.id,
@@ -119,8 +117,12 @@ impl SyncativeApp {
                 local_name: dialog.new_name.trim().to_owned(),
             },
             conflict::Msg::KeepBoth => return Task::none(),
+            conflict::Msg::RenameClash if dialog.new_name_valid() => ConflictChoice::RenameClash {
+                name: dialog.new_name.trim().to_owned(),
+            },
+            conflict::Msg::RenameClash => return Task::none(),
             conflict::Msg::ReplaceLink => ConflictChoice::ReplaceLink,
-            conflict::Msg::LeaveLink => return self.leave_links(),
+            conflict::Msg::LeaveOut => return self.leave_out(),
         };
         let Some(dialog) = self.conflict_dialog.take() else {
             return Task::none();
@@ -131,7 +133,7 @@ impl SyncativeApp {
             .map(|c| {
                 let choice = match &choice {
                     // The others get the next free name, as "Suggest new name" would give them.
-                    ConflictChoice::KeepBoth { .. }
+                    ConflictChoice::KeepBoth { .. } | ConflictChoice::RenameClash { .. }
                         if c.remote_path != dialog.conflict.remote_path =>
                     {
                         let mut other = conflict::Dialog::new(
@@ -144,8 +146,14 @@ impl SyncativeApp {
                             0,
                         );
                         other.suggest_name();
-                        ConflictChoice::KeepBoth {
-                            local_name: other.new_name,
+                        if matches!(choice, ConflictChoice::KeepBoth { .. }) {
+                            ConflictChoice::KeepBoth {
+                                local_name: other.new_name,
+                            }
+                        } else {
+                            ConflictChoice::RenameClash {
+                                name: other.new_name,
+                            }
                         }
                     }
                     choice => choice.clone(),
@@ -196,8 +204,8 @@ impl SyncativeApp {
         covered
     }
 
-    /// "Leave the link": the link's path becomes an exclusion of its folder, so neither side of it is synced and the question doesn't come back; with "Apply to all", for every link of the folder. A pass right after takes them off the folder's conflicts.
-    fn leave_links(&mut self) -> Task<Message> {
+    /// "Leave the link" or "Leave out of the sync": the path becomes an exclusion of its folder, so neither side of it is synced and the question doesn't come back; with "Apply to all", for every conflict of the folder of that kind. A pass right after takes them off the folder's conflicts.
+    fn leave_out(&mut self) -> Task<Message> {
         let Some(dialog) = self.conflict_dialog.take() else {
             return Task::none();
         };

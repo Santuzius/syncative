@@ -1,9 +1,9 @@
 //! Names that differ only in upper and lower case. A side that ignores case (FAT, Android's shared storage, Dropbox, OneDrive and others, see [`crate::domain::remote::ProviderKind::ignores_case`]) holds one item under all of them, while the planner compares paths exactly. Without this step a case-only rename read as a new file plus a deleted one there, and deleting the old name deleted the file under the new one.
 //!
-//! A side that ignores the case of ASCII letters counts as ignoring that of every letter. FAT and Android's shared storage ignore it only for some (Android for ASCII, Linux's FAT for those of its code page, so `Ä` but not `Д`), which can't be told in general, and erring this way is safe: two names taken for one are held with an error at worst, while one item taken for two names reads a rename as a new file plus a deleted one. [`unify`] runs on the snapshot before planning when either side ignores case. Per set of paths that differ only in case:
+//! A side that ignores the case of ASCII letters counts as ignoring that of every letter. FAT and Android's shared storage ignore it only for some (Android for ASCII, Linux's FAT for those of its code page, so `Ä` but not `Д`), which can't be told in general, and erring this way is safe: two names taken for one are held for the user to rename at worst, while one item taken for two names reads a rename as a new file plus a deleted one. [`unify`] runs on the snapshot before planning when either side ignores case. Per set of paths that differ only in case:
 //! - A side lists one item under two names it can't keep apart only from a stale view (the database's name next to a newer one from the change log): the one name the database doesn't know stands. Any other set of such names stays, and is held as below.
 //! - Both sides hold the item under different names: the side whose name still matches the database's gets renamed to the other side's, which is the user's rename. Without a row to tell, the side that keeps case apart gives the name. The item and everything below it waits for the next pass.
-//! - A side holds several names the other side can't keep apart: the one the other side has (or the database knows, or the first) syncs, the others are held with an error.
+//! - A side holds several names the other side can't keep apart: the one the other side has (or the database knows, or the first) syncs, the others are held and put to the user, who renames them or leaves them out of the sync.
 //! - Otherwise the entries of both sides and their row go under one key, so the planner sees one item.
 
 use std::{
@@ -70,7 +70,7 @@ impl Spellings {
     }
 }
 
-fn fold(path: &str) -> String {
+pub(super) fn fold(path: &str) -> String {
     path.to_lowercase()
 }
 

@@ -10,11 +10,16 @@ use crate::{
         ports::{BackendClient, Cancel, Repository, is_cancelled as cancel_check},
         remote::Remote,
         run_state::{RunState, SyncActivity},
-        sync::{Conflict, ConflictChoice, Resolution, SyncDir, SyncError, SyncMode},
+        sync::{
+            CaseClash, Conflict, ConflictChoice, FileDetails, RemoteItem, Resolution, SyncDir,
+            SyncError, SyncMode,
+        },
     },
     util,
 };
+use time::OffsetDateTime;
 
+use super::case_names;
 use super::local_names;
 use super::planner::{Action, ConflictKind, derive_local_path};
 use super::snapshot::Snapshot;
@@ -353,32 +358,191 @@ where
         }
     }
 
-    /// A name the side that ignores case can't keep apart from another one: an error until the user renames one.
+    /// A name the side that ignores case can't keep apart from another one: a conflict until the user renames it or leaves it out of the sync, see [`CaseClash`].
     fn case_clash(&mut self, local_path: String, remote_path: String, kept: &str, local: bool) {
+        let Some(conflict) = self.clash_conflict(&local_path, &remote_path, kept, local) else {
+            eprintln!("sync: '{remote_path}' clashed in case and is gone since the listing.");
+            return;
+        };
+        let choice = self
+            .resolutions
+            .iter()
+            .find(|r| {
+                r.remote_path == remote_path
+                    && r.local_stamp == conflict.local_stamp
+                    && r.remote_stamp == conflict.remote_stamp
+            })
+            .map(|r| r.choice.clone());
+        if let Some(ConflictChoice::RenameClash { name }) = choice {
+            self.rename_clash(&conflict, &name);
+            return;
+        }
         eprintln!(
-            "sync: CLASH '{remote_path}' differs from '{kept}' only in case, which the {} can't keep apart — waiting for the user to rename one.",
+            "sync: CLASH '{remote_path}' differs from '{kept}' only in case, which the {} can't keep apart — waiting for the user.",
             if local { "remote" } else { "local folder" }
         );
-        let kept_name = kept.rsplit('/').next().unwrap_or(kept);
-        let (path, text) = if local {
+        self.conflicts.push(conflict);
+    }
+
+    /// The conflict the dialog shows for a case clash: the held item and the kept one, both from the side that holds them. `None` when the held item is gone.
+    fn clash_conflict(
+        &self,
+        local_path: &str,
+        remote_path: &str,
+        kept: &str,
+        local: bool,
+    ) -> Option<Conflict> {
+        let (held, kept_details, is_dir, local_path) = if local {
+            let entry = self.snapshot.local.get(remote_path)?;
+            let details = |path: &str| {
+                let meta = fs::symlink_metadata(path).ok();
+                FileDetails {
+                    size: meta.as_ref().filter(|m| m.is_file()).map(|m| m.len()),
+                    mod_time: meta
+                        .and_then(|m| m.modified().ok())
+                        .and_then(util::unix_secs)
+                        .and_then(|secs| OffsetDateTime::from_unix_timestamp(secs as i64).ok())
+                        .unwrap_or(OffsetDateTime::UNIX_EPOCH),
+                    hash: None,
+                }
+            };
+            let kept_details = self
+                .snapshot
+                .local
+                .get(kept)
+                .map(|e| details(&e.absolute_path));
             (
-                local_path,
-                tr::tr!(
-                    "{} doesn't tell upper and lower case apart, so this and '{}' would be the same file there. Rename one of them, then it syncs.",
-                    self.remote.name,
-                    kept_name
-                ),
+                details(&entry.absolute_path),
+                kept_details,
+                entry.is_dir,
+                entry.absolute_path.clone(),
             )
         } else {
+            let item = self.snapshot.remote.get(remote_path)?;
+            let details = |item: &RemoteItem| {
+                let bare = FileDetails {
+                    size: None,
+                    mod_time: item.mod_time,
+                    hash: None,
+                };
+                if item.is_dir {
+                    return bare;
+                }
+                match self
+                    .client
+                    .details(&self.remote.name, &item.path, self.cancel)
+                {
+                    Ok(Some(details)) => details,
+                    _ => bare,
+                }
+            };
+            let kept_details = self.snapshot.remote.get(kept).map(details);
             (
-                remote_path,
-                tr::tr!(
-                    "This folder doesn't tell upper and lower case apart, so this and '{}' would be the same file here. Rename one of them, then it syncs.",
-                    kept_name
-                ),
+                details(item),
+                kept_details,
+                item.is_dir,
+                local_path.to_owned(),
             )
         };
-        self.error(SyncError::General(path, text));
+        let kept_details = kept_details.unwrap_or(FileDetails {
+            size: None,
+            mod_time: OffsetDateTime::UNIX_EPOCH,
+            hash: None,
+        });
+        Some(Conflict {
+            local_path,
+            remote_path: remote_path.to_owned(),
+            local_stamp: held.mod_time.unix_timestamp(),
+            remote_stamp: kept_details.mod_time.unix_timestamp(),
+            local: held,
+            remote: None,
+            first_sync: false,
+            link: None,
+            case: Some(CaseClash {
+                kept: kept.to_owned(),
+                kept_details,
+                local,
+                is_dir,
+            }),
+        })
+    }
+
+    /// The user's rename of the item a case clash holds back, on the side that holds it. The next pass syncs it under its new name.
+    fn rename_clash(&mut self, conflict: &Conflict, name: &str) {
+        let Some(case) = &conflict.case else {
+            return;
+        };
+        let (remote, client, cancel) = (self.remote, self.client, self.cancel);
+        let from = &conflict.remote_path;
+        let to = match from.rsplit_once('/') {
+            Some((parent, _)) => format!("{parent}/{name}"),
+            None => name.to_owned(),
+        };
+        // The new name must be free on both sides, in any case: else it would clash again.
+        let folded = case_names::fold(&to);
+        let taken = name.is_empty()
+            || name.contains('/')
+            || name == "."
+            || name == ".."
+            || self
+                .snapshot
+                .local
+                .keys()
+                .chain(self.snapshot.remote.keys())
+                .chain(self.snapshot.db.keys())
+                .any(|key| case_names::fold(key) == folded);
+        let renamed = if taken {
+            Err(tr::tr!("Can't rename: '{}' is not a free name.", name))
+        } else if case.local {
+            let target =
+                Path::new(&conflict.local_path).with_file_name(&*local_names::to_local(name));
+            if fs::symlink_metadata(&target).is_ok() {
+                Err(tr::tr!("Can't rename: '{}' is not a free name.", name))
+            } else {
+                eprintln!(
+                    "sync: RENAME local '{}' → '{}' — the user's choice for a case clash.",
+                    conflict.local_path,
+                    target.display()
+                );
+                fs::rename(&conflict.local_path, &target).map_err(|err| err.to_string())
+            }
+        } else if matches!(client.stat(&remote.name, &to, cancel), Ok(Some(_))) {
+            Err(tr::tr!("Can't rename: '{}' is not a free name.", name))
+        } else {
+            eprintln!(
+                "sync: RENAME remote={} '{from}' → '{to}' — the user's choice for a case clash.",
+                remote.name
+            );
+            client.rename(&remote.name, from, &to, case.is_dir, cancel)
+        };
+        if let Err(err) = renamed {
+            let path = if case.local {
+                conflict.local_path.clone()
+            } else {
+                from.clone()
+            };
+            self.error(SyncError::General(path, err));
+            return;
+        }
+        // Rows under the old name stand for nothing any more; the item is new under its new name.
+        forget_rows(
+            self.repo,
+            self.sync_dir,
+            &conflict.local_path,
+            from,
+            case.is_dir,
+        );
+        if !case.local
+            && let Err(err) =
+                util::await_future(self.repo.set_remote_cursor(self.sync_dir.id, None))
+        {
+            eprintln!("sync: could not reset the change cursor after a rename: {err}");
+        }
+        self.status(tr::tr!(
+            "Renamed '{}' to '{}'; it syncs under its new name.",
+            from.rsplit('/').next().unwrap_or(from),
+            name
+        ));
     }
 
     fn upload(&mut self, local_path: &str, remote_path: &str, is_dir: bool) {
@@ -708,6 +872,10 @@ where
                     }
                     Err(err) => self.error(SyncError::General(local_path, err)),
                 }
+            }
+            // A link's or a case clash's choice for a file that is neither by now.
+            Some(ConflictChoice::RenameClash { .. }) => {
+                self.conflicts.push(conflict);
             }
             Some(_) if conflict.link.is_some() => {
                 self.conflicts.push(conflict);

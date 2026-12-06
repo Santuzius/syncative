@@ -9,7 +9,7 @@ use crate::{
     domain::{
         remote::Remote,
         run_state::{DriveTransfers, RunState},
-        sync::{SyncDir, SyncMode},
+        sync::{ConflictTopic, SyncDir, SyncMode},
     },
     screens::main_page::status_label,
     theme::{self, CAPTION, TEXT},
@@ -40,8 +40,15 @@ pub(super) fn folder_card<'a>(remote: &'a Remote, folder: Folder<'a>) -> Element
     };
 
     // Second caption line: live progress while syncing, the latest problem while in trouble, otherwise the plain state.
-    let links = folder.conflicts.iter().filter(|c| c.link.is_some()).count();
-    let differ = match folder.conflicts.len() - links {
+    let count = |topic: ConflictTopic| {
+        folder
+            .conflicts
+            .iter()
+            .filter(|c| c.topic() == topic)
+            .count()
+    };
+    let (links, cases) = (count(ConflictTopic::Link), count(ConflictTopic::Case));
+    let differ = match folder.conflicts.len() - links - cases {
         0 => None,
         1 => Some("1 file differs on both sides".to_owned()),
         n => Some(format!("{n} files differ on both sides")),
@@ -51,10 +58,16 @@ pub(super) fn folder_card<'a>(remote: &'a Remote, folder: Folder<'a>) -> Element
         1 => Some("1 link can't be synced".to_owned()),
         n => Some(format!("{n} links can't be synced")),
     };
-    let conflict_note = match (differ, unsyncable) {
-        (Some(differ), Some(unsyncable)) => Some(format!("{differ}, {unsyncable}")),
-        (differ, unsyncable) => differ.or(unsyncable),
+    let clashing = match cases {
+        0 => None,
+        1 => Some("1 name differs from another only in case".to_owned()),
+        n => Some(format!("{n} names differ from others only in case")),
     };
+    let notes: Vec<String> = [differ, unsyncable, clashing]
+        .into_iter()
+        .flatten()
+        .collect();
+    let conflict_note = (!notes.is_empty()).then(|| notes.join(", "));
     let undecided = folder.nested.iter().filter(|(_, f)| f.is_none()).count();
     let applying = folder.applying;
     // Changes waiting for a pass show as being applied while one comes. Paused or held by the user's choice, they wait; a problem that stops the passes shows first, as the user has to act on it.
@@ -78,6 +91,12 @@ pub(super) fn folder_card<'a>(remote: &'a Remote, folder: Folder<'a>) -> Element
             "Decide what to do with the link"
         } else {
             "Decide what to do with the links"
+        }
+        .to_owned(),
+        _ if conflict_note.is_some() && cases == folder.conflicts.len() => if cases == 1 {
+            "Rename the name that clashes in case"
+        } else {
+            "Rename the names that clash in case"
         }
         .to_owned(),
         _ if conflict_note.is_some() => "Choose which version to keep".to_owned(),

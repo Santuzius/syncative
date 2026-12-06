@@ -55,7 +55,7 @@ pub(super) enum Action {
         is_dir: bool,
         old: Vec<String>,
     },
-    /// A name the side that ignores case can't keep apart from `kept`; held back with an error until the user renames one. `local`: the name held back is a local one.
+    /// A name the side that ignores case can't keep apart from `kept`; held back and put to the user in the conflict dialog until they rename it or leave it out. `local`: the name held back is a local one.
     CaseClash {
         local_path: String,
         remote_path: String,

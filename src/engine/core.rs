@@ -18,7 +18,7 @@ use crate::{
         ports::{BackendClient, Cancel, Repository, cancel_never},
         remote::{Remote, RemoteId, RemoteUsage},
         run_state::{AppState, DriveTransfers, RunState, SyncActivity},
-        sync::{Conflict, Resolution, SyncDir, SyncDirId, SyncError, SyncMode},
+        sync::{Conflict, ConflictTopic, Resolution, SyncDir, SyncDirId, SyncError, SyncMode},
     },
     infrastructure::errors::is_auth_failure,
     infrastructure::{
@@ -30,9 +30,9 @@ use crate::{
 };
 
 use super::{
-    CONFLICT_LINE_PREFIXES, Cadence, Command, Input, LINK_LINE_PREFIX, LogLine, Logs,
-    MAX_LOG_LINES, NESTED_LINE_PREFIX, PassEnd, PassVerdict, Snapshot, UploadStatus, network_drive,
-    pass::Pass,
+    CASE_LINE_PREFIX, CONFLICT_LINE_PREFIXES, Cadence, Command, Input, LINK_LINE_PREFIX, LogLine,
+    Logs, MAX_LOG_LINES, NESTED_LINE_PREFIX, PassEnd, PassVerdict, Snapshot, UploadStatus,
+    network_drive, pass::Pass,
 };
 
 /// Tries per shared file before it is given up, not counting those that failed for want of a connection or a sign-in.
@@ -965,10 +965,10 @@ impl Core {
         let known = self.conflicts.remove(&sync_dir_id).unwrap_or_default();
         for c in &conflicts {
             if !known.iter().any(|k| k.remote_path == c.remote_path) {
-                let prefix = if c.link.is_some() {
-                    LINK_LINE_PREFIX
-                } else {
-                    CONFLICT_LINE_PREFIXES[usize::from(!c.first_sync)]
+                let prefix = match c.topic() {
+                    ConflictTopic::Link => LINK_LINE_PREFIX,
+                    ConflictTopic::Case => CASE_LINE_PREFIX,
+                    ConflictTopic::Versions => CONFLICT_LINE_PREFIXES[usize::from(!c.first_sync)],
                 };
                 self.push_log_line(
                     sync_dir_id,

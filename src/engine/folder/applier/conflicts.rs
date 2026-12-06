@@ -77,6 +77,7 @@ pub(super) fn inspect_conflict(
         remote_stamp,
         first_sync: kind == ConflictKind::BothNew,
         link: None,
+        case: None,
     }))
 }
 

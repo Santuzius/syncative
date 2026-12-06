@@ -2709,6 +2709,16 @@ fn run_on_kind(
     client: &FakeBackend,
     kind: crate::domain::remote::ProviderKind,
 ) -> (Outcome, Vec<SyncEvent>) {
+    run_on_kind_resolving(tmp, repo, client, kind, &[])
+}
+
+fn run_on_kind_resolving(
+    tmp: &TempDir,
+    repo: &FakeRepo,
+    client: &FakeBackend,
+    kind: crate::domain::remote::ProviderKind,
+    resolutions: &[Resolution],
+) -> (Outcome, Vec<SyncEvent>) {
     let mut r = remote(1, "TestRemote");
     r.provider_kind = Some(kind);
     let sd = sync_dir(1, 1, tmp.as_str(), "");
@@ -2720,7 +2730,7 @@ fn run_on_kind(
         repo,
         client,
         &[],
-        &[],
+        resolutions,
         |e| captured.lock().unwrap().push(e),
         &cancel,
         |_| false,
@@ -2811,7 +2821,7 @@ fn a_case_only_rename_on_the_remote_is_renamed_here() {
 
 /// Two local files whose names differ only in case, against a remote that ignores case: the one the remote has syncs, the other gets an error instead of a question on every pass, and nothing is deleted.
 #[test]
-fn names_a_remote_cant_keep_apart_are_held_with_an_error() {
+fn names_a_remote_cant_keep_apart_are_put_to_the_user() {
     let tmp = TempDir::new("case_clash");
     let upper = tmp.write_file("Both.txt", b"upper");
     let lower = tmp.write_file("both.txt", b"lower");
@@ -2834,18 +2844,22 @@ fn names_a_remote_cant_keep_apart_are_held_with_an_error() {
         &client,
         crate::domain::remote::ProviderKind::Dropbox,
     );
-    let errors = errors(&events);
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(
-        matches!(&errors[0], SyncError::General(path, text) if path.ends_with("/both.txt") && text.contains("upper and lower case"))
-    );
+    assert!(errors(&events).is_empty(), "{:?}", errors(&events));
+    let reported = conflicts(&events);
+    assert_eq!(reported.len(), 1, "{reported:?}");
+    let case = reported[0].case.as_ref().expect("a case clash");
+    assert!(reported[0].local_path.ends_with("/both.txt"));
+    assert_eq!(reported[0].remote_path, "both.txt");
+    assert_eq!(case.kept, "Both.txt");
+    assert!(case.local && !case.is_dir);
+    assert_eq!(reported[0].local.size, Some(5));
     assert!(client.delete_file_calls.lock().unwrap().is_empty());
     assert!(client.copy_to_remote_calls.lock().unwrap().is_empty());
     assert!(client.copy_to_local_calls.lock().unwrap().is_empty());
     assert!(upper.exists() && lower.exists());
 }
 
-/// Folders `Dir` and `dir` here, merged into `Dir` on a remote that ignores case: `dir` is held with an error, and none of its files is deleted on either side.
+/// Folders `Dir` and `dir` here, merged into `Dir` on a remote that ignores case: `dir` is put to the user, and none of its files is deleted on either side.
 #[test]
 fn a_folder_the_remote_merged_with_another_is_not_deleted() {
     let tmp = TempDir::new("case_folders");
@@ -2884,11 +2898,59 @@ fn a_folder_the_remote_merged_with_another_is_not_deleted() {
         &client,
         crate::domain::remote::ProviderKind::Koofr,
     );
-    assert_eq!(errors(&events).len(), 1, "{:?}", errors(&events));
+    let reported = conflicts(&events);
+    assert_eq!(reported.len(), 1, "{reported:?}");
+    assert!(reported[0].case.as_ref().is_some_and(|c| c.is_dir));
     assert!(client.delete_file_calls.lock().unwrap().is_empty());
     assert!(client.purge_calls.lock().unwrap().is_empty());
     assert!(client.rename_calls.lock().unwrap().is_empty());
     assert!(x.exists() && y.exists());
+}
+
+/// The user's new name for a name a remote can't keep apart from another: renamed here, its row forgotten; the next pass uploads it.
+#[test]
+fn a_name_that_clashes_in_case_is_renamed_as_the_user_chose() {
+    let tmp = TempDir::new("case_clash_rename");
+    let upper = tmp.write_file("Both.txt", b"upper");
+    let lower = tmp.write_file("both.txt", b"lower");
+    touch_mtime(&upper, 1_700_000_000);
+    touch_mtime(&lower, 1_700_000_100);
+    let repo = FakeRepo::new();
+    repo.insert_item(
+        SyncDirId(1),
+        upper.to_str().unwrap(),
+        "Both.txt",
+        1_700_000_000,
+        1_700_000_000,
+    );
+    let client = FakeBackend::default();
+    client.set_list("", Ok(vec![remote_item("Both.txt", false, 1_700_000_000)]));
+    let kind = crate::domain::remote::ProviderKind::Dropbox;
+    let (_, events) = run_on_kind(&tmp, &repo, &client, kind);
+    let clash = conflicts(&events).remove(0);
+    let resolve = |name: &str| Resolution {
+        remote_path: clash.remote_path.clone(),
+        choice: ConflictChoice::RenameClash {
+            name: name.to_owned(),
+        },
+        local_stamp: clash.local_stamp,
+        remote_stamp: clash.remote_stamp,
+    };
+
+    // A name that would clash again is refused, and nothing moves.
+    let (_, events) = run_on_kind_resolving(&tmp, &repo, &client, kind, &[resolve("BOTH.TXT")]);
+    assert_eq!(errors(&events).len(), 1, "{:?}", errors(&events));
+    assert!(lower.exists());
+
+    let (_, events) = run_on_kind_resolving(&tmp, &repo, &client, kind, &[resolve("both (1).txt")]);
+    assert!(errors(&events).is_empty(), "{:?}", errors(&events));
+    assert!(conflicts(&events).is_empty());
+    assert!(!lower.exists() && upper.exists());
+    assert_eq!(
+        std::fs::read(format!("{}/both (1).txt", tmp.as_str())).unwrap(),
+        b"lower"
+    );
+    assert!(client.rename_calls.lock().unwrap().is_empty());
 }
 
 /// A remote that keeps case apart, with a folder that does too: a case-only rename is a new name and a deleted one, as before.

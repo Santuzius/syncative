@@ -140,6 +140,7 @@ fn conflict(path: &str) -> Conflict {
         remote_stamp: 2,
         first_sync: false,
         link: None,
+        case: None,
     }
 }
 

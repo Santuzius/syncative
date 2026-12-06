@@ -82,6 +82,7 @@ pub(super) fn inspect_link(
             target_kind,
             remote_is_dir,
         }),
+        case: None,
     }))
 }
 

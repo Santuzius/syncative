@@ -1,4 +1,4 @@
-//! Conflict dialog: a file changed on both sides; the user keeps one version or both, modelled on KDE's "File Already Exists" dialog.
+//! Conflict dialog: a file changed on both sides; the user keeps one version or both, modelled on KDE's "File Already Exists" dialog. Also for a symbolic link, and for a name that differs from another one only in case where one side can't keep them apart.
 
 use std::path::Path;
 
@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 use crate::{
     domain::{
         remote::RemoteId,
-        sync::{Conflict, FileDetails, Link, LinkTarget, SyncDirId},
+        sync::{CaseClash, Conflict, FileDetails, Link, LinkTarget, SyncDirId},
     },
     engine::folder::local_names,
     theme::{self, CAPTION, HEADING, ROW_SPACING, TEXT},
@@ -31,13 +31,15 @@ pub enum Msg {
     KeepBoth,
     /// For a link: put a copy of what it points to in its place, or remove it when it is broken.
     ReplaceLink,
-    /// For a link: leave it, and out of the sync (an exclusion of the folder).
-    LeaveLink,
+    /// For a case clash: rename the name held back to the new name.
+    RenameClash,
+    /// For a link or a case clash: leave it, and out of the sync (an exclusion of the folder).
+    LeaveOut,
     Cancel,
     /// Skip to the previous / next conflict of the same folder.
     Previous,
     Next,
-    /// "Apply to all": the choice also goes for the folder's other conflicts of the same kind (files or links).
+    /// "Apply to all": the choice also goes for the folder's other conflicts of the same kind (files, links or case clashes).
     ApplyToAll(bool),
 }
 
@@ -48,12 +50,12 @@ pub struct Dialog {
     pub remote_name: String,
     pub sync_dir_id: SyncDirId,
     pub conflict: Conflict,
-    /// New name for the local copy when keeping both.
+    /// New name for the local copy when keeping both, or for the name a case clash holds back.
     pub new_name: String,
     /// Index of this conflict among the folder's open conflicts, and how many there are.
     pub position: usize,
     pub total: usize,
-    /// The folder's other open conflicts of the same kind (files or links), which "Apply to all" covers.
+    /// The folder's other open conflicts of the same kind (files, links or case clashes), which "Apply to all" covers.
     pub others: usize,
     pub apply_to_all: bool,
 }
@@ -69,7 +71,7 @@ impl Dialog {
         others: usize,
     ) -> Self {
         let new_name = local_names::from_local(file_name(&conflict.local_path)).into_owned();
-        Self {
+        let mut dialog = Self {
             remote_id,
             remote_name,
             sync_dir_id,
@@ -79,12 +81,17 @@ impl Dialog {
             total,
             others,
             apply_to_all: false,
+        };
+        // A case clash is solved only by a new name: offer one right away.
+        if dialog.conflict.case.is_some() {
+            dialog.suggest_name();
         }
+        dialog
     }
 
     /// Whether `other` is of the kind "Apply to all" covers from this dialog.
     pub fn same_kind(&self, other: &Conflict) -> bool {
-        self.conflict.link.is_some() == other.link.is_some()
+        self.conflict.topic() == other.topic()
     }
 
     /// The new name is usable for "keep both": changed, a plain file name, and free in the folder.
@@ -95,6 +102,18 @@ impl Dialog {
             && name != "."
             && name != ".."
             && *local_names::to_local(name) != *file_name(&self.conflict.local_path)
+            && self.free(name)
+    }
+
+    /// Whether `name` is free next to the conflict's file: not taken in the local folder, and for a case clash in no case one of the two clashing names.
+    fn free(&self, name: &str) -> bool {
+        let clashes = self.conflict.case.as_ref().is_some_and(|case| {
+            let folded = name.to_lowercase();
+            [file_name(&self.conflict.remote_path), file_name(&case.kept)]
+                .iter()
+                .any(|n| n.to_lowercase() == folded)
+        });
+        !clashes
             && !Path::new(&self.conflict.local_path)
                 .with_file_name(&*local_names::to_local(name))
                 .exists()
@@ -102,19 +121,15 @@ impl Dialog {
 
     /// `name (1).ext`, `name (2).ext`, … — the first one not taken in the local folder.
     pub fn suggest_name(&mut self) {
-        let current = local_names::from_local(file_name(&self.conflict.local_path)).into_owned();
+        let current = file_name(&self.conflict.remote_path).to_owned();
         let current = current.as_str();
         let (stem, ext) = match current.rfind('.') {
             Some(i) if i > 0 => (&current[..i], &current[i..]),
             _ => (current, ""),
         };
-        let folder = Path::new(&self.conflict.local_path);
         for n in 1.. {
             let candidate = format!("{stem} ({n}){ext}");
-            if !folder
-                .with_file_name(&*local_names::to_local(&candidate))
-                .exists()
-            {
+            if self.free(&candidate) {
                 self.new_name = candidate;
                 return;
             }
@@ -144,35 +159,15 @@ pub fn view(dialog: &Dialog, compact: bool) -> Element<'_, Msg> {
     if let Some(link) = &c.link {
         return link_view(dialog, link, compact);
     }
+    if let Some(case) = &c.case {
+        return case_view(dialog, case, compact);
+    }
     // Set for every conflict between two versions; only a link may have nothing on the remote.
     let remote_details = c.remote.clone().unwrap_or(FileDetails {
         size: None,
         mod_time: OffsetDateTime::UNIX_EPOCH,
         hash: None,
     });
-
-    let side = |title: String, path: String, glyph: icondata::Icon, details: &FileDetails| {
-        column![
-            text(title).size(TEXT).font(bold()),
-            text(path).size(CAPTION).style(theme::muted),
-            row![
-                icon(glyph, 36.0),
-                column![
-                    text(format!(
-                        "Size: {}",
-                        details.size.map_or_else(|| "unknown".to_owned(), fmt_size)
-                    ))
-                    .size(TEXT),
-                    text(format!("Modified: {}", fmt_date(details.mod_time))).size(TEXT),
-                ]
-                .spacing(4),
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center),
-        ]
-        .spacing(6)
-        .width(Length::Fill)
-    };
 
     let local_side = side(
         format!("On {}", crate::util::THIS_DEVICE),
@@ -183,12 +178,14 @@ pub fn view(dialog: &Dialog, compact: bool) -> Element<'_, Msg> {
             icondata::TbDeviceDesktopOutline
         },
         &c.local,
+        false,
     );
     let remote_side = side(
         format!("On {remote}"),
         format!("{remote}:/{}", c.remote_path),
         icondata::TbCloudOutline,
         &remote_details,
+        false,
     );
     let sides: Element<'_, Msg> = if compact {
         column![local_side, remote_side].spacing(16).into()
@@ -345,6 +342,177 @@ pub fn view(dialog: &Dialog, compact: bool) -> Element<'_, Msg> {
         .into()
 }
 
+/// One version: its title, where it is, and its size and time. A folder shows its time only.
+fn side<'a>(
+    title: String,
+    path: String,
+    glyph: icondata::Icon,
+    details: &FileDetails,
+    is_dir: bool,
+) -> iced::widget::Column<'a, Msg> {
+    let mut facts = column![].spacing(4);
+    if !is_dir {
+        facts = facts.push(
+            text(format!(
+                "Size: {}",
+                details.size.map_or_else(|| "unknown".to_owned(), fmt_size)
+            ))
+            .size(TEXT),
+        );
+    }
+    facts = facts.push(text(format!("Modified: {}", fmt_date(details.mod_time))).size(TEXT));
+    column![
+        text(title).size(TEXT).font(bold()),
+        text(path).size(CAPTION).style(theme::muted),
+        row![icon(glyph, 36.0), facts]
+            .spacing(12)
+            .align_y(Alignment::Center),
+    ]
+    .spacing(6)
+    .width(Length::Fill)
+}
+
+/// Two names that differ only in case, where one side can't keep them apart: the user renames the one held back or leaves it out of the sync.
+fn case_view<'a>(dialog: &'a Dialog, case: &'a CaseClash, compact: bool) -> Element<'a, Msg> {
+    let c = &dialog.conflict;
+    let remote = dialog.remote_name.as_str();
+    let (held, kept) = (file_name(&c.remote_path), file_name(&case.kept));
+    let what = if case.is_dir { "folders" } else { "files" };
+    let explanation = if case.local {
+        format!(
+            "'{held}' and '{kept}' are two {what} on {}, but {remote} doesn't tell upper and lower case apart and can hold only one of them. '{kept}' syncs; rename '{held}' to sync it too.",
+            crate::util::THIS_DEVICE
+        )
+    } else {
+        format!(
+            "'{held}' and '{kept}' are two {what} on {remote}, but this folder doesn't tell upper and lower case apart and can hold only one of them. '{kept}' syncs; rename '{held}' to sync it too."
+        )
+    };
+    let location = |path: &str| {
+        if case.local {
+            fmt_home(
+                &Path::new(&c.local_path)
+                    .with_file_name(&*local_names::to_local(file_name(path)))
+                    .to_string_lossy(),
+            )
+        } else {
+            format!("{remote}:/{path}")
+        }
+    };
+    let glyph = if case.is_dir {
+        icondata::TbFolderOutline
+    } else {
+        icondata::TbFileOutline
+    };
+    let held_side = side(
+        format!("'{held}' — waits"),
+        location(&c.remote_path),
+        glyph,
+        &c.local,
+        case.is_dir,
+    );
+    let kept_side = side(
+        format!("'{kept}' — syncs"),
+        location(&case.kept),
+        glyph,
+        &case.kept_details,
+        case.is_dir,
+    );
+    let sides: Element<'_, Msg> = if compact {
+        column![held_side, kept_side].spacing(16).into()
+    } else {
+        row![held_side, kept_side].spacing(24).into()
+    };
+
+    let valid = dialog.new_name_valid();
+    let rename = column![
+        text(format!("Rename '{held}' to:")).size(TEXT),
+        row![
+            text_input("New name", &dialog.new_name)
+                .on_input(Msg::NewNameChanged)
+                .on_submit_maybe(valid.then_some(Msg::RenameClash))
+                .padding([6, 10])
+                .size(TEXT)
+                .style(theme::input),
+            button(text("Suggest new name").size(TEXT))
+                .padding([6, 14])
+                .style(theme::button_secondary)
+                .on_press(Msg::SuggestName),
+        ]
+        .spacing(ROW_SPACING)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(6);
+
+    let action = |glyph: icondata::Icon, label: &'a str, msg: Option<Msg>| {
+        button(
+            row![icon(glyph, 16.0), text(label).size(TEXT)]
+                .spacing(6)
+                .align_y(Alignment::Center),
+        )
+        .padding([6, 12])
+        .style(theme::button_secondary)
+        .on_press_maybe(msg)
+    };
+    let rename_button = action(
+        icondata::TbPencilOutline,
+        "Rename",
+        valid.then_some(Msg::RenameClash),
+    );
+    let leave = action(
+        icondata::TbEyeOffOutline,
+        "Leave out of the sync",
+        Some(Msg::LeaveOut),
+    );
+    let cancel = button(text("Cancel").size(TEXT))
+        .padding([6, 14])
+        .style(theme::button_secondary)
+        .on_press(Msg::Cancel);
+    let buttons: Element<'_, Msg> = if compact {
+        column![
+            rename_button.width(Length::Fill),
+            leave.width(Length::Fill),
+            cancel.width(Length::Fill)
+        ]
+        .spacing(8)
+        .into()
+    } else {
+        row![
+            rename_button,
+            Space::new().width(Length::Fill),
+            leave,
+            cancel
+        ]
+        .spacing(ROW_SPACING)
+        .align_y(Alignment::Center)
+        .into()
+    };
+
+    let mut content = column![
+        header(dialog, "Names differ only in case"),
+        text(explanation).size(TEXT),
+        sides,
+        rename,
+        text(format!("\"Leave out of the sync\" leaves '{held}' as it is and adds it to this folder's filters, where you can remove it again.")).size(CAPTION).style(theme::muted),
+    ]
+    .spacing(16);
+    if let Some(all) = apply_to_all(dialog, "names") {
+        content = content.push(all);
+        if dialog.apply_to_all {
+            content = content.push(
+                text("For the others, \"Rename\" uses the next free name, like 'name (1).ext'.")
+                    .size(CAPTION)
+                    .style(theme::muted),
+            );
+        }
+    }
+    container(content.push(buttons))
+        .padding(22)
+        .max_width(760)
+        .style(theme::dialog)
+        .into()
+}
+
 /// "Apply to all" while the folder has other conflicts of the same kind.
 fn apply_to_all<'a>(dialog: &Dialog, what: &str) -> Option<Element<'a, Msg>> {
     (dialog.others > 0).then(|| {
@@ -469,7 +637,7 @@ fn link_view<'a>(dialog: &'a Dialog, link: &'a Link, compact: bool) -> Element<'
             icondata::TbLinkOutline,
             "Leave the link",
             leave_note,
-            Msg::LeaveLink,
+            Msg::LeaveOut,
         ));
 
     let cancel = button(text("Cancel").size(TEXT))
