@@ -520,7 +520,9 @@ var (
 // Open reads the file from the remote, as the mount's cache does to download it.
 func (o *wrappedObject) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadCloser, error) {
 	driveactivity.Started()
-	return o.Object.Open(ctx, options...)
+	return openOnline(ctx, func(ctx context.Context) (io.ReadCloser, error) {
+		return o.Object.Open(ctx, options...)
+	})
 }
 
 // Update uploads new content of the file.

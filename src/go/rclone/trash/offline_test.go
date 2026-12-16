@@ -3,6 +3,10 @@ package trash
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,5 +130,136 @@ func TestOfflineKeepsTheLocalTrash(t *testing.T) {
 	setOffline(t, true)
 	if _, err := tt.f.List(tt.ctx, tt.prefix); err != nil {
 		t.Fatalf("listing the trash folder offline: %v", err)
+	}
+}
+
+// slowObject is a file whose download stalls once `allowed` bytes went through, until `release` closes.
+type slowObject struct {
+	fs.Object
+	allowed int64
+	stalled chan struct{}
+	release chan struct{}
+	closed  chan struct{}
+}
+
+func (o *slowObject) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadCloser, error) {
+	in, err := o.Object.Open(ctx, options...)
+	if err != nil {
+		return nil, err
+	}
+	return &slowReader{o: o, in: in, left: o.allowed}, nil
+}
+
+type slowReader struct {
+	o    *slowObject
+	in   io.ReadCloser
+	left int64
+}
+
+func (r *slowReader) Read(p []byte) (int, error) {
+	if r.left == 0 {
+		r.o.stalled <- struct{}{}
+		<-r.o.release
+		return 0, errors.New("connection lost")
+	}
+	n, err := r.in.Read(p[:min(int64(len(p)), r.left)])
+	r.left -= int64(n)
+	return n, err
+}
+
+func (r *slowReader) Close() error {
+	close(r.o.closed)
+	return r.in.Close()
+}
+
+// slowFs hands out `slow` instead of the remote's file of that name, as long as it is set.
+type slowFs struct {
+	fs.Fs
+	slow atomic.Pointer[slowObject]
+}
+
+func (f *slowFs) List(ctx context.Context, dir string) (fs.DirEntries, error) {
+	entries, err := f.Fs.List(ctx, dir)
+	for i, entry := range entries {
+		if o, ok := entry.(fs.Object); ok {
+			entries[i] = &switchingObject{Object: o, f: f}
+		}
+	}
+	return entries, err
+}
+
+// switchingObject downloads through slowFs.slow while that is set.
+type switchingObject struct {
+	fs.Object
+	f *slowFs
+}
+
+func (o *switchingObject) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadCloser, error) {
+	if slow := o.f.slow.Load(); slow != nil {
+		slow.Object = o.Object
+		return slow.Open(ctx, options...)
+	}
+	return o.Object.Open(ctx, options...)
+}
+
+// A program reading a file of the drive, such as a video player, gets an error at once when the network goes, and reads on through the same open file once it is back.
+func TestGoingOfflineGivesUpRunningDownloads(t *testing.T) {
+	for name, allowed := range map[string]int64{"before the first byte": 0, "midway": 64 * 1024} {
+		t.Run(name, func(t *testing.T) {
+			tt := newTrashTest(t)
+			goOnlineAfter(t)
+			content := strings.Repeat("0123456789abcdef", 256*1024)
+			tt.write("video.mkv", content)
+			inner := tt.f.inner
+			slow := &slowObject{allowed: allowed, stalled: make(chan struct{}, 1), release: make(chan struct{}), closed: make(chan struct{})}
+			remote := &slowFs{Fs: inner}
+			remote.slow.Store(slow)
+			tt.f.inner = remote
+			t.Cleanup(func() { tt.f.inner = inner })
+
+			file, err := tt.vfs.OpenFile("video.mkv", os.O_RDONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = file.Close() }()
+			failed := make(chan error, 1)
+			go func() {
+				_, err := file.ReadAt(make([]byte, 256*1024), 0)
+				failed <- err
+			}()
+			<-slow.stalled
+			setOffline(t, true)
+			select {
+			case err := <-failed:
+				if !errors.Is(err, errOffline) {
+					t.Errorf("got %v, want errOffline", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Error("still waiting for the dead connection")
+			}
+			close(slow.release)
+			select {
+			case <-slow.closed:
+			case <-time.After(3 * time.Second):
+				t.Error("the abandoned download stays open")
+			}
+
+			remote.slow.Store(nil)
+			setOffline(t, false)
+			got := make([]byte, 256*1024)
+			// rclone counts the failures of an open file and fails its first reads with the old one until a download of it ended well, which takes up to its idle time of 5 seconds.
+			deadline := time.Now().Add(10 * time.Second)
+			for _, err = file.ReadAt(got, 0); err != nil && time.Now().Before(deadline); _, err = file.ReadAt(got, 0) {
+				time.Sleep(100 * time.Millisecond)
+			}
+			for off := 0; off < len(content); off += len(got) {
+				if _, err := file.ReadAt(got, int64(off)); err != nil {
+					t.Fatalf("back online, at %d: %v", off, err)
+				}
+				if string(got) != content[off:off+len(got)] {
+					t.Fatalf("back online, at %d: other content", off)
+				}
+			}
+		})
 	}
 }
