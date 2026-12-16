@@ -185,10 +185,9 @@ func (f *Fs) List(ctx context.Context, dir string) (fs.DirEntries, error) {
 	if f.hidden(dir) {
 		return nil, fs.ErrorDirNotFound
 	}
-	if offline.Load() {
-		return nil, errOffline
-	}
-	entries, err := f.inner.List(ctx, dir)
+	entries, err := whileOnline(ctx, func(ctx context.Context) (fs.DirEntries, error) {
+		return f.inner.List(ctx, dir)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -222,10 +221,9 @@ func (f *Fs) NewObject(ctx context.Context, remote string) (fs.Object, error) {
 	if f.hidden(remote) {
 		return nil, fs.ErrorObjectNotFound
 	}
-	if offline.Load() {
-		return nil, errOffline
-	}
-	o, err := f.inner.NewObject(ctx, remote)
+	o, err := whileOnline(ctx, func(ctx context.Context) (fs.Object, error) {
+		return f.inner.NewObject(ctx, remote)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -415,19 +413,14 @@ func (f *Fs) About(ctx context.Context) (*fs.Usage, error) {
 	if about == nil {
 		return nil, errors.New("the remote reports no storage use")
 	}
-	if offline.Load() {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		if f.usage == nil {
-			return nil, errOffline
-		}
+	usage, err := whileOnline(ctx, about)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if errors.Is(err, errOffline) && f.usage != nil {
 		return f.usage, nil
 	}
-	usage, err := about(ctx)
 	if err == nil {
-		f.mu.Lock()
 		f.usage = usage
-		f.mu.Unlock()
 	}
 	return usage, err
 }
