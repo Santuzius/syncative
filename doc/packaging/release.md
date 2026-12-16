@@ -45,6 +45,17 @@ The branch flow:
      Syncative-X.Y.Z-arm64-v8a.apk Syncative-X.Y.Z-x86_64.AppImage Syncative-X.Y.Z-x86_64.AppImage.zsync SHA256SUMS
    ```
 
+## Pre-releases
+
+`scripts/release.sh X.Y.Z --pre` makes a release for trying a version out first. It differs in two ways: `main` stays at the latest full release, so `github:Santuzius/syncative` and the README don't change, and the draft is marked as a pre-release, so GitHub doesn't offer it as the latest one. Nix users get it by its tag, `github:Santuzius/syncative/vX.Y.Z`.
+
+Once it has proven itself, the same files become the full release: move `main` to the tag and mark the release as the latest.
+
+```sh
+git push origin vX.Y.Z^{commit}:main
+gh release edit vX.Y.Z --prerelease=false --latest
+```
+
 ## Checks before announcing it
 
 - **APK:**

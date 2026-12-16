@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Makes a release as doc/packaging/release.md describes: bumps the version, regenerates the licenses, builds and checks the APK and the AppImage, pins the AppImage for Nix, commits and tags, pushes develop, main and the tag, and creates a draft GitHub release with the files. Publishing the draft stays manual; .github/workflows/nix-release.yml then checks the Nix package. Run it from develop, by hand or through .github/workflows/release.yml.
 #   scripts/release.sh X.Y.Z                    full release; notes from temp/release/notes-X.Y.Z.md if present, else a placeholder to edit on GitHub
+#   scripts/release.sh X.Y.Z --pre              the same as a pre-release: main stays at the latest full release, and the draft is marked as a pre-release
 #   scripts/release.sh X.Y.Z --dry-run          builds and checks the APK and the AppImage, then puts the release files back; no commit, tag, push or release
 # SYNCATIVE_KEYSTORE_PROPERTIES names a keystore.properties to use when android/keystore.properties is absent (the runner's copy).
 set -euo pipefail
@@ -14,8 +15,14 @@ step() { echo; echo "== $*"; }
 
 version="${1:-}"
 dry_run=0
-[ "${2:-}" = "--dry-run" ] && dry_run=1
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "usage: $0 X.Y.Z [--dry-run]"
+pre=0
+case "${2:-}" in
+  "") ;;
+  --dry-run) dry_run=1 ;;
+  --pre) pre=1 ;;
+  *) die "unknown option $2" ;;
+esac
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "usage: $0 X.Y.Z [--pre | --dry-run]"
 tag="v$version"
 apk="Syncative-$version-arm64-v8a.apk"
 appimage="Syncative-$version-x86_64.AppImage"
@@ -89,15 +96,22 @@ git commit --quiet -m ":bookmark: Bump crate to $version" -- "${RELEASE_FILES[@]
 git tag -a "$tag" -m "Syncative $version"
 git log --oneline -1
 
-step "Push develop, main and $tag"
-git push origin HEAD:develop HEAD:main "$tag"
-# Moves the local main along if it exists and isn't checked out.
-git show-ref -q --verify refs/heads/main && git branch -f main HEAD
+if [ "$pre" = 1 ]; then
+  step "Push develop and $tag"
+  git push origin HEAD:develop "$tag"
+  kind=--prerelease
+else
+  step "Push develop, main and $tag"
+  git push origin HEAD:develop HEAD:main "$tag"
+  # Moves the local main along if it exists and isn't checked out.
+  git show-ref -q --verify refs/heads/main && git branch -f main HEAD
+  kind=--latest
+fi
 
 step "Draft release"
 cd "$out"
 sha256sum "$apk" "$appimage" > SHA256SUMS
 if [ -f "notes-$version.md" ]; then notes=(--notes-file "notes-$version.md"); else notes=(--notes "Release notes still to be written."); fi
-gh release create "$tag" --draft --verify-tag --latest --title "Syncative $version" "${notes[@]}" "$apk" "$appimage" "$appimage.zsync" SHA256SUMS
+gh release create "$tag" --draft --verify-tag "$kind" --title "Syncative $version" "${notes[@]}" "$apk" "$appimage" "$appimage.zsync" SHA256SUMS
 echo
 echo "Done. Check the notes and publish the draft on GitHub; the workflow Nix release then checks the Nix package."
