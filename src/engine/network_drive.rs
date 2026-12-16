@@ -456,7 +456,7 @@ pub fn unmount_remote(remote: &str) {
     }
 }
 
-/// Tell the network drives whether the computer has a network. Offline they answer from what their cache holds and fail the rest at once, instead of retrying for about 20 seconds per lookup; a process stuck in such a lookup can't be frozen and stops the computer from going to sleep. Android's document provider goes without it.
+/// Tell the network drives whether the computer can't reach their remotes, as it has no network or goes to sleep. Offline they answer from what their cache holds and fail the rest at once, instead of retrying for about 20 seconds per lookup; a process stuck in such a lookup can't be frozen and stops the computer from going to sleep. Android's document provider goes without it.
 pub fn set_offline(offline: bool) {
     if cfg!(target_os = "android") {
         return;

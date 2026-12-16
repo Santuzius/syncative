@@ -20,7 +20,7 @@ Syncative is one process: the Rust code in `src/`, with the Go code in `src/go/`
 3. It starts the Go library and points rclone at its config file, which lives in `$XDG_RUNTIME_DIR`: rclone encrypts it under a password kept in the keyring, which also holds the durable copy.
 4. It opens the SQLite database and runs the migrations.
 5. It builds the `ClientRouter`, which sends each remote's calls to rclone or to the Proton client, and resumes the saved Proton sessions.
-6. It starts the network monitor on the desktop and then the engine.
+6. On the desktop it starts the network monitor and the sleep monitor, and then the engine.
 
 ## Layers
 The Rust code in `src/` is split into layers; each uses only the layers named in its row:
@@ -36,7 +36,7 @@ The Rust code in `src/` is split into layers; each uses only the layers named in
 
 - `engine/folder` reaches the remote and the database only through `BackendClient` and `Repository`, so its tests run it against the fakes in `test_support`. A unit test (`the_folder_sync_uses_no_adapter_directly`) fails once a file there names `infrastructure` or the Go library.
 - The window talks to the engine through its commands; only `engine::shutdown()`, which unmounts the network drives on quit, is called directly.
-- An adapter that reports on its own gets its handlers from whoever starts it: `lib.rs` hands the desktop portal's network monitor the functions of `services::network`, and the second-start socket yields requests that the window handles. JNI entry points that only answer a call Syncative made, such as a picked folder, stay with their adapter.
+- An adapter that reports on its own gets its handlers from whoever starts it: `lib.rs` hands the desktop portal's network monitor and logind's sleep monitor the functions of `services::network`, and the second-start socket yields requests that the window handles. JNI entry points that only answer a call Syncative made, such as a picked folder, stay with their adapter.
 - The one exception is the Proton client, which calls into sign-in, the network state and the network drives until its session moves to Go ([todo.md](../todo.md)).
 
 ## Where to look

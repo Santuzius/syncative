@@ -12,6 +12,7 @@
 #   SYNCATIVE_TEST_SHOW=0 starts hidden (tray mode) with --hidden instead of passing --show (builds without --hidden start hidden without arguments).
 #   SYNCATIVE_COLOR_SCHEME=light|dark forces the window theme (e.g. for README screenshots); passed through to Syncative.
 #   SYNCATIVE_TEST_PORTAL=1 adds a fake desktop portal network monitor (scripts/fake-network-portal.py): online, and metered while $SYNCATIVE_TEST_DIR/metered exists.
+#   SYNCATIVE_TEST_LOGIND=1 adds a fake logind (scripts/fake-logind.py): the computer goes to sleep when $SYNCATIVE_TEST_DIR/asleep appears and wakes when it is gone.
 #   SYNCATIVE_TEST_NETNS=1 runs the instance in a network namespace of its own (pasta), so scripts/test-monitor.py counts only its traffic.
 #   SYNCATIVE_TEST_SLEEP=1 prepares Android's sleep for scripts/test-sleep.sh: Android's screen-off power rules, the clock shim (scripts/monotonic-shift.rs) and the wake lock file $SYNCATIVE_TEST_DIR/wakelock.
 set -euo pipefail
@@ -61,12 +62,18 @@ fi
 mkdir -p "$T/home/.local/share" "$T/home/.config" "$T/home/.cache" "$T/run"
 chmod 700 "$T/run"
 
-# The private D-Bus session starts the fake portal on Syncative's first call to it.
+# The private D-Bus session starts the fake portal and the fake logind on Syncative's first call to them.
 SERVICES="$T/home/.local/share/dbus-1/services"
-rm -f "$SERVICES/org.freedesktop.portal.Desktop.service"
-if [ "${SYNCATIVE_TEST_PORTAL:-0}" = 1 ]; then
+rm -f "$SERVICES/org.freedesktop.portal.Desktop.service" "$SERVICES/org.freedesktop.login1.service"
+if [ "${SYNCATIVE_TEST_PORTAL:-0}" = 1 ] || [ "${SYNCATIVE_TEST_LOGIND:-0}" = 1 ]; then
   PYTHON="$(nix-build -E 'with import <nixpkgs> {}; python3.withPackages (p: [ p.dbus-python p.pygobject3 ])' --no-out-link 2>/dev/null)/bin/python3"
   mkdir -p "$SERVICES"
+fi
+if [ "${SYNCATIVE_TEST_LOGIND:-0}" = 1 ]; then
+  rm -f "$T/asleep"
+  printf '[D-BUS Service]\nName=org.freedesktop.login1\nExec=%s %s/scripts/fake-logind.py %s/asleep\n' "$PYTHON" "$REPO" "$T" > "$SERVICES/org.freedesktop.login1.service"
+fi
+if [ "${SYNCATIVE_TEST_PORTAL:-0}" = 1 ]; then
   printf '[D-BUS Service]\nName=org.freedesktop.portal.Desktop\nExec=%s %s/scripts/fake-network-portal.py %s/metered\n' "$PYTHON" "$REPO" "$T" > "$SERVICES/org.freedesktop.portal.Desktop.service"
 fi
 
@@ -110,6 +117,8 @@ exec dbus-run-session -- bash -c '
   exe=$(readlink /proc/$pid/exe)
   case "$exe" in /nix/store/*gnome-keyring*) echo "isolated secret service: $exe";; *) echo "ABORT: org.freedesktop.secrets is owned by $exe"; exit 1;; esac
   echo "data dir: $XDG_DATA_HOME/syncative"
+  # Syncative looks for logind on the system bus; the fake one sits on the private session bus, which stands in for it.
+  [ "${SYNCATIVE_TEST_LOGIND:-0}" = 1 ] && export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
   if [ -n "$PASTA" ]; then
     exec "$PASTA" --config-net -q -T auto -U auto -- unshare --user --map-user="$(id -u)" --map-group="$(id -g)" env LD_PRELOAD="$PRELOAD" "$BIN" $SHOW_ARG
   fi

@@ -17,6 +17,8 @@ pub mod proton;
 pub mod rclone;
 pub mod secrets;
 pub mod single_instance;
+#[cfg(not(target_os = "android"))]
+pub mod sleep_monitor;
 pub mod stderr_capture;
 pub mod storage_access;
 pub mod tray;

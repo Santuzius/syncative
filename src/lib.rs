@@ -228,6 +228,8 @@ fn set_up() -> Option<Services> {
         online: services::network::set_online,
         metered: services::network::set_metered,
     });
+    #[cfg(not(target_os = "android"))]
+    infrastructure::sleep_monitor::start(services::network::set_asleep);
     resume_native_sessions(&*repo, &router);
     let engine = engine::start(repo.clone(), router.clone(), stderr).clone();
     services::preferences::power::apply();
