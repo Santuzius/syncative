@@ -642,3 +642,75 @@ fn files_reported_gone_are_deleted_here_even_when_their_folder_ends_up_empty() {
         Some("c2".into())
     );
 }
+
+/// A synced `a.txt` with its ID, then a log that creates folder `N` as `first` and later names it `last`.
+fn new_folder_renamed(
+    tmp: &TempDir,
+    repo: &FakeRepo,
+    client: &FakeBackend,
+    first: &str,
+    last: &str,
+) {
+    synced_file(tmp, repo);
+    client.set_list("", Ok(vec![with_id(remote_item("a.txt", false, T), "A")]));
+    client.set_changes(vec![Changes::Unknown {
+        cursor: Some("c1".into()),
+    }]);
+    pass(tmp, repo, client);
+    assert_eq!(repo.item("a.txt").unwrap().remote.id, Some("A".into()));
+    clear_calls(client);
+
+    let at = OffsetDateTime::from_unix_timestamp(T).unwrap();
+    let folder = |name: &str| RemoteChange::Item {
+        id: "N".into(),
+        parent_id: "R".into(),
+        name: name.into(),
+        is_dir: true,
+        mod_time: at,
+    };
+    client.set_changes(vec![Changes::Some {
+        cursor: "c2".into(),
+        root_id: Some("R".into()),
+        changes: vec![folder(first), folder(last)],
+    }]);
+}
+
+#[test]
+fn a_new_folder_renamed_later_in_the_log_is_listed_under_its_last_name() {
+    let tmp = TempDir::new("view_new_renamed");
+    let repo = FakeRepo::new();
+    let client = FakeBackend::default();
+    new_folder_renamed(&tmp, &repo, &client, "Abgabe", "Abschluss");
+    client.set_list("Abgabe", Err("directory not found".into()));
+    client.set_list(
+        "Abschluss",
+        Ok(vec![with_id(remote_item("Abschluss/n.md", false, T), "F")]),
+    );
+    client.set_stat(
+        "Abschluss/n.md",
+        Ok(Some(with_id(remote_item("Abschluss/n.md", false, T), "F"))),
+    );
+
+    assert!(matches!(pass(&tmp, &repo, &client), Outcome::Synced));
+    assert_eq!(*client.list_calls.lock().unwrap(), vec!["Abschluss"]);
+    assert!(
+        client
+            .copy_to_local_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, remote)| remote == "Abschluss/n.md")
+    );
+}
+
+#[test]
+fn a_new_folder_gone_before_it_is_listed_makes_the_pass_list() {
+    let tmp = TempDir::new("view_new_gone");
+    let repo = FakeRepo::new();
+    let client = FakeBackend::default();
+    new_folder_renamed(&tmp, &repo, &client, "Abgabe", "Abschluss");
+    client.set_list("Abschluss", Err("directory not found".into()));
+
+    assert!(matches!(pass(&tmp, &repo, &client), Outcome::Synced));
+    assert_eq!(*client.list_calls.lock().unwrap(), vec!["Abschluss", ""]);
+}

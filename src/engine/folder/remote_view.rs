@@ -343,6 +343,7 @@ fn apply(
             .iter()
             .filter_map(|(path, item)| Some((item.id.clone()?, path.clone())))
             .collect();
+        let mut new_folders: Vec<String> = Vec::new();
         for change in changes {
             match change {
                 RemoteChange::Folder(_) => {}
@@ -417,16 +418,41 @@ fn apply(
                     );
                     paths.insert(id.clone(), path.clone());
                     if moved_in {
-                        // A new folder, or one moved in from elsewhere with content the database has never seen.
-                        for item in walk.list(&path, true)? {
-                            if let Some(id) = &item.id {
-                                paths.insert(id.clone(), item.path.clone());
-                            }
-                            items.insert(item.path.clone(), item);
-                        }
+                        new_folders.push(id.clone());
                     }
                 }
             }
+        }
+
+        // A new folder, or one moved in from elsewhere, has content the database has never seen. It is listed once all changes are in, where it ended up: a sync folder whose cursor stayed behind gets the answers kept since then (`answerLog` in src/go/rclone/changes/changes.go), which show the remote as it was when they were fetched, so a folder renamed, moved out or deleted since is gone under the name they give.
+        let mut new_paths: Vec<String> = new_folders
+            .iter()
+            .filter_map(|id| paths.get(id))
+            .filter(|path| items.get(*path).is_some_and(|item| item.is_dir))
+            .cloned()
+            .collect();
+        new_paths.sort_by(|a, b| a.len().cmp(&b.len()).then(a.cmp(b)));
+        new_paths.dedup();
+        let mut listed: Vec<String> = Vec::new();
+        for path in new_paths {
+            // A new folder inside another one came with its listing.
+            if listed.iter().any(|done| is_under(&path, done)) {
+                continue;
+            }
+            let below = match walk.list(&path, true) {
+                Ok(below) => below,
+                // Changed again after the log was read: the full listing shows where it is now.
+                Err(Problem::Failed(err)) if super::snapshot::is_directory_missing_error(&err) => {
+                    return Err(Problem::ListInstead(format!(
+                        "the new folder '{path}' is gone again ({err})"
+                    )));
+                }
+                Err(problem) => return Err(problem),
+            };
+            for item in below {
+                items.insert(item.path.clone(), item);
+            }
+            listed.push(path);
         }
     }
     Ok(())

@@ -14,7 +14,8 @@ A sync pass needs the remote state of its folder. Listing it costs one request p
 | These items or folders changed | fetches only those and puts them on top of `sync_items` |
 | Can't tell | lists the folder in full |
 
-- A pass that doesn't end level keeps the older cursor, so the next one fetches the same changes again. Changes describe items as they are now, so applying them twice is harmless.
+- A pass that doesn't end level keeps the older cursor, so the next one fetches the same changes again. Applying them twice is harmless: each change states where an item stands, not a step from where it stood.
+- A folder whose cursor stayed behind gets the answers kept since then (see [One answer per remote](#change-sources)), which show items as they were when fetched: a folder created in one and renamed before the next appears under both names in turn. A folder that a change shows as new or moved in is therefore listed with its content only after all changes are in, at the path it ended up at; one gone even then makes the pass list in full.
 - Other left-out paths, rows without a recorded kind and, for rclone remotes, a full listing older than an hour make the pass list in full.
 - Rows record whether the remote item is a folder (`is_dir`), its provider ID (`remote_id`: Proton's link ID, Google Drive's file ID, OneDrive's item ID) and, for folders, a change tag (`remote_tag`, Nextcloud's ETag). The tag is written only by a level pass: a tag newer than the rows would hide changes below the folder that the rows don't have yet.
 
