@@ -30,7 +30,7 @@ Two-way file sync between folders on your Linux computer or Android phone and Go
 2. **Start Syncative.** On Linux it lives in the system tray (on GNOME with the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/)), and closing the window keeps it syncing in the background. On Android it syncs in the background with a silent notification. (You can switch this off in *Preferences*.)
 3. **Add a remote:** click *Add remote* and choose the provider.
    - **Proton Drive**
-   - **Google Drive:** needs an OAuth client ID of your own. Just follow the guide, it will take few minutes.
+   - **Google Drive:** needs an OAuth client ID of your own. Just follow the guide, it will take a few minutes.
    - **Dropbox:**
    - Some providers are also available as beta features 🧪. Check *Preferences* -> *Beta features* to enable them. Currently available as beta:
      - **OneDrive** 🧪
