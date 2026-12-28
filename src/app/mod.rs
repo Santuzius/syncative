@@ -153,8 +153,6 @@ pub struct SyncativeApp {
     selected: Option<RemoteId>,
     /// Read-only [`text_editor::Content`] mirror of the engine's log lines — only for logs the user has expanded, since each one holds a fully shaped text buffer. Dropped again on collapse / window close.
     sync_dir_log_content: HashMap<SyncDirId, iced::widget::text_editor::Content>,
-    /// Google Drive remotes on rclone's shared OAuth client, which Google rate limits from 1 April 2027.
-    shared_oauth_client: std::collections::HashSet<RemoteId>,
     /// Error from the last add-sync-dir attempt, shown under the form.
     add_sync_dir_error: Option<String>,
     /// All sync_dirs across every remote, refreshed on navigation changes. Used to compute auto-exclusions in the UI.
@@ -281,7 +279,6 @@ impl SyncativeApp {
             selected: None,
             sync_dir_log_content: HashMap::new(),
             add_sync_dir_error: None,
-            shared_oauth_client: std::collections::HashSet::new(),
             all_known_sync_dirs: Vec::new(),
             exclusion_panel: None,
             sync_dir_exclusions: HashMap::new(),

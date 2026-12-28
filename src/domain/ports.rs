@@ -321,11 +321,6 @@ pub trait BackendClient: Send + Sync {
         false
     }
 
-    /// `true` for a Google Drive remote that relies on rclone's shared OAuth client, which Google rate limits from 1 April 2027.
-    fn uses_shared_oauth_client(&self, _remote: &str) -> bool {
-        false
-    }
-
     /// The remote's rclone config section (`type` plus its parameters, secrets obscured); `None` for unknown or non-rclone remotes.
     fn config(&self, _remote: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
         None

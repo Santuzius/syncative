@@ -24,12 +24,6 @@ impl SyncativeApp {
         // The settings card and the sign-in dialog tell the provider by it; a failed lookup only loses that.
         self.rclone.fill_provider_kinds(&mut remotes);
         self.remotes = remotes;
-        self.shared_oauth_client = self
-            .remotes
-            .iter()
-            .filter(|r| self.rclone.uses_shared_oauth_client(&r.name))
-            .map(|r| r.id)
-            .collect();
         // Keep a remote selected whenever there is one, so the window never opens on an empty pane; (re)load its folders if needed.
         let selected = self
             .selected

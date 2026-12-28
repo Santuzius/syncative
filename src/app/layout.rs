@@ -394,7 +394,6 @@ impl SyncativeApp {
             held_on_metered: self.snapshot.cadence == crate::engine::Cadence::HeldOnMetered,
             device_offline: self.snapshot.offline,
             dirs: folders,
-            shared_oauth_client: self.shared_oauth_client.contains(&remote.id),
             usage: self.snapshot.usage.get(&remote.id).copied(),
             uploads: self.snapshot.uploads.get(&remote.id).cloned(),
             compact,

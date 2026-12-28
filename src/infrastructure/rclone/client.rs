@@ -378,17 +378,6 @@ impl BackendClient for LibrcloneClient {
         crate::infrastructure::errors::is_offline(err)
     }
 
-    fn uses_shared_oauth_client(&self, remote: &str) -> bool {
-        let Some(config) = self.config(remote) else {
-            return false;
-        };
-        config.get("type").and_then(|v| v.as_str()) == Some("drive")
-            && config
-                .get("client_id")
-                .and_then(|v| v.as_str())
-                .is_none_or(str::is_empty)
-    }
-
     /// A remote without its token or password, e.g. one imported from a settings file, waits for the user to sign in.
     fn needs_reauth(&self, remote: &str) -> bool {
         let Some(config) = self.config(remote) else {

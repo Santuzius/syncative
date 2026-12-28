@@ -194,8 +194,6 @@ pub struct Page<'a> {
     /// The device has no network; nothing is scheduled until it has.
     pub device_offline: bool,
     pub dirs: Vec<Folder<'a>>,
-    /// Google Drive remote on rclone's shared OAuth client, which Google rate limits from 1 April 2027.
-    pub shared_oauth_client: bool,
     /// Space at the provider, as last fetched at a pass end or when the page opened; `None` while unknown or the backend has no quota.
     pub usage: Option<RemoteUsage>,
     /// Shared files on their way to this remote; they decide the status line while there are any.
@@ -317,29 +315,6 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a, Msg> {
         .width(Length::Fill)
         .style(theme::warning_bar),
     ));
-    }
-
-    if page.shared_oauth_client && !auth_needed {
-        body = body.push(under_strip(
-            &mut strip,
-            container(
-                row![
-                    icon(icondata::TbAlertTriangleOutline, 20.0),
-                    text("This remote uses rclone's shared Google app, which Google limits heavily from 1 April 2027: syncing may then slow down or fail. Sign in again with a client ID of your own.")
-                        .size(TEXT)
-                        .width(Length::Fill),
-                    button(text("Sign in again").size(TEXT))
-                        .padding([6, 14])
-                        .style(theme::button_secondary)
-                        .on_press(Msg::Reauthenticate(remote.id, remote.name.clone())),
-                ]
-                .spacing(12)
-                .align_y(Alignment::Center),
-            )
-            .padding([10, 14])
-            .width(Length::Fill)
-            .style(theme::warning_bar),
-        ));
     }
 
     // ── Folders ─────────────────────────────────────────────────────────
