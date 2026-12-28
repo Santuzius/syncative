@@ -12,6 +12,7 @@ import "C"
 
 import (
 	"encoding/json"
+	"os"
 	"unsafe"
 
 	"syncative/go/rclone"
@@ -45,6 +46,10 @@ import (
 
 //export RcloneInitialize
 func RcloneInitialize() {
+	// Rclone's Dropbox backend collects uploads into batches and commits a batch after 500 ms without a new upload. Syncative uploads one file at a time, so each file waited out that timeout and committed a batch of its own; without batching a small file is a single request. A backend's environment variable beats the config file, so this reaches every Dropbox remote. Left alone when set by the user.
+	if _, set := os.LookupEnv("RCLONE_DROPBOX_BATCH_MODE"); !set {
+		_ = os.Setenv("RCLONE_DROPBOX_BATCH_MODE", "off")
+	}
 	librclone.Initialize()
 }
 

@@ -1,11 +1,8 @@
 //! Port traits: the contract services use to reach the outside world.
 //!
-//! Implementations live in `crate::infrastructure`. Services depend only on
-//! these traits, so adapter swaps never touch domain or service code.
+//! Implementations live in `crate::infrastructure`. Services depend only on these traits, so adapter swaps never touch domain or service code.
 //!
-//! Boxed-future return types are used instead of `async fn in trait` to stay
-//! object-safe (`dyn Repository`) without pulling in `async-trait` yet. This
-//! is revisited when the orchestrator actually needs `Arc<dyn Port>`s.
+//! Boxed-future return types are used instead of `async fn in trait` to stay object-safe (`dyn Repository`) without pulling in `async-trait` yet. This is revisited when the orchestrator actually needs `Arc<dyn Port>`s.
 
 use std::{
     collections::HashMap,
@@ -29,17 +26,12 @@ use super::{
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Cancellation token for backend operations. A shared `AtomicBool` that
-/// callers flip to `true` to request cancellation; adapters check it at
-/// action boundaries and return early when set.
+/// Cancellation token for backend operations. A shared `AtomicBool` that callers flip to `true` to request cancellation; adapters check it at action boundaries and return early when set.
 ///
-/// The type alias is intentionally thin so a future workstream can swap
-/// the implementation to `tokio_util::sync::CancellationToken` in one
-/// commit without touching every call site.
+/// The type alias is intentionally thin so a future workstream can swap the implementation to `tokio_util::sync::CancellationToken` in one commit without touching every call site.
 pub type Cancel = Arc<AtomicBool>;
 
-/// A `Cancel` token that is never set — used when a call site has no
-/// meaningful cancellation requirement (e.g. auth / config operations).
+/// A `Cancel` token that is never set — used when a call site has no meaningful cancellation requirement (e.g. auth / config operations).
 #[inline]
 pub fn cancel_never() -> Cancel {
     Arc::new(AtomicBool::new(false))
@@ -76,10 +68,7 @@ pub trait Repository: Send + Sync {
         name: &str,
     ) -> BoxFuture<'_, Result<Option<Remote>, RepositoryError>>;
     fn insert_remote(&self, name: String) -> BoxFuture<'_, Result<RemoteId, RepositoryError>>;
-    /// Insert a remote whose adapter is the native ProtonDrive client.
-    /// `session_path` is the absolute path to the persisted credential
-    /// blob the app-start flow will later feed to
-    /// `ProtonDrive_ResumeSession`.
+    /// Insert a remote whose adapter is the native ProtonDrive client. `session_path` is the absolute path to the persisted credential blob the app-start flow will later feed to `ProtonDrive_ResumeSession`.
     fn insert_native_proton_remote(
         &self,
         name: String,
@@ -87,8 +76,7 @@ pub trait Repository: Send + Sync {
     ) -> BoxFuture<'_, Result<RemoteId, RepositoryError>>;
     /// Delete a remote, all of its sync_dirs, and all of their sync_items.
     fn cascade_delete_remote(&self, id: RemoteId) -> BoxFuture<'_, Result<(), RepositoryError>>;
-    /// Delete a sync_dir (by `(local_path, remote_path)`) and all of its
-    /// sync_items.
+    /// Delete a sync_dir (by `(local_path, remote_path)`) and all of its sync_items.
     fn cascade_delete_sync_dir(
         &self,
         local_path: &str,
@@ -195,8 +183,7 @@ pub trait Repository: Send + Sync {
         local_path: &str,
         remote_path: &str,
     ) -> BoxFuture<'_, Result<(), RepositoryError>>;
-    /// Delete all sync_items in `sync_dir` whose `local_path` equals
-    /// `local_prefix` or starts with `local_prefix/`.
+    /// Delete all sync_items in `sync_dir` whose `local_path` equals `local_prefix` or starts with `local_prefix/`.
     fn delete_sync_items_with_local_prefix(
         &self,
         sync_dir: SyncDirId,
@@ -246,6 +233,15 @@ pub trait Repository: Send + Sync {
 pub trait BackendClient: Send + Sync {
     fn stat(&self, remote: &str, path: &str, cancel: &Cancel)
     -> Result<Option<RemoteItem>, String>;
+    /// Like `stat`, but only for a file: `Ok(None)` when the path doesn't exist or is a folder. Cheaper where the backend otherwise lists the parent folder to look for a folder of that name.
+    fn stat_file(
+        &self,
+        remote: &str,
+        path: &str,
+        cancel: &Cancel,
+    ) -> Result<Option<RemoteItem>, String> {
+        Ok(self.stat(remote, path, cancel)?.filter(|item| !item.is_dir))
+    }
     fn list(
         &self,
         remote: &str,
@@ -299,13 +295,9 @@ pub trait BackendClient: Send + Sync {
         cancel: &Cancel,
     ) -> Result<(), String>;
     fn delete_config(&self, remote: &str) -> Result<(), String>;
-    /// Create a new rclone config from a JSON body (rclone's
-    /// `config/create` RPC payload, including `name`, `type`, `parameters`
-    /// and optional `opt`).
+    /// Create a new rclone config from a JSON body (rclone's `config/create` RPC payload, including `name`, `type`, `parameters` and optional `opt`).
     fn create_config(&self, payload_json: String) -> Result<(), String>;
-    /// rclone backend type for a configured remote — `"drive"`,
-    /// `"dropbox"`, `"protondrive"`, `"webdav"`, etc. Returns `Ok(None)`
-    /// when the remote name isn't in rclone's config.
+    /// rclone backend type for a configured remote — `"drive"`, `"dropbox"`, `"protondrive"`, `"webdav"`, etc. Returns `Ok(None)` when the remote name isn't in rclone's config.
     fn remote_type(&self, remote: &str) -> Result<Option<String>, String>;
 
     /// Fill in each remote's [`Remote::provider_kind`] from its backend type and, for WebDAV, its vendor; a remote whose type can't be read keeps None.
@@ -329,8 +321,7 @@ pub trait BackendClient: Send + Sync {
         false
     }
 
-    /// `true` for a Google Drive remote that relies on rclone's shared
-    /// OAuth client, which Google retires during 2026.
+    /// `true` for a Google Drive remote that relies on rclone's shared OAuth client, which Google rate limits from 1 April 2027.
     fn uses_shared_oauth_client(&self, _remote: &str) -> bool {
         false
     }

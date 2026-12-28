@@ -65,6 +65,14 @@ impl BackendClient for ClientRouter {
     ) -> Result<Option<RemoteItem>, String> {
         self.pick(remote).stat(remote, path, cancel)
     }
+    fn stat_file(
+        &self,
+        remote: &str,
+        path: &str,
+        cancel: &Cancel,
+    ) -> Result<Option<RemoteItem>, String> {
+        self.pick(remote).stat_file(remote, path, cancel)
+    }
     fn list(
         &self,
         remote: &str,

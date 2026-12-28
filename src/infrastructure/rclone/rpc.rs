@@ -167,11 +167,30 @@ pub mod sync {
         path: &str,
         cancel: &Cancel,
     ) -> Result<Option<BackendRemoteItem>, RcloneError> {
+        stat_with(remote_name, path, json!({}), cancel)
+    }
+
+    /// Get statistics about a file; `None` for a folder too. For a path that doesn't exist, [`stat`] lists the whole parent folder to look for a folder of that name (rclone's `StatJSON`), which this leaves out, as rclone's documentation of `operations/stat` advises.
+    pub fn stat_file(
+        remote_name: &str,
+        path: &str,
+        cancel: &Cancel,
+    ) -> Result<Option<BackendRemoteItem>, RcloneError> {
+        stat_with(remote_name, path, json!({ "filesOnly": true }), cancel)
+    }
+
+    fn stat_with(
+        remote_name: &str,
+        path: &str,
+        opt: serde_json::Value,
+        cancel: &Cancel,
+    ) -> Result<Option<BackendRemoteItem>, RcloneError> {
         let resp = run_cancellable(
             "operations/stat",
             &json!({
                 "fs": fs(remote_name)?,
-                "remote": util::strip_slashes(path)
+                "remote": util::strip_slashes(path),
+                "opt": opt
             })
             .to_string(),
             cancel,

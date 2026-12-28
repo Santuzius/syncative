@@ -219,6 +219,17 @@ impl BackendClient for LibrcloneClient {
             .map_err(|err| err.error)
     }
 
+    fn stat_file(
+        &self,
+        remote: &str,
+        path: &str,
+        cancel: &Cancel,
+    ) -> Result<Option<RemoteItem>, String> {
+        rpc::sync::stat_file(remote, path, cancel)
+            .map(|opt| opt.map(map_item))
+            .map_err(|err| err.error)
+    }
+
     fn list(
         &self,
         remote: &str,

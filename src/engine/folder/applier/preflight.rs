@@ -30,7 +30,7 @@ pub(super) fn preflight(
     cancel: &Cancel,
 ) -> Action {
     let two_way = sync_dir.mode == SyncMode::TwoWay;
-    let remote_changed = |remote_path: &str, row: &SyncItem| matches!(client.stat(&remote.name, remote_path, cancel), Ok(Some(item)) if !item.is_dir && item.mod_time.unix_timestamp() != row.last_remote_timestamp);
+    let remote_changed = |remote_path: &str, row: &SyncItem| matches!(client.stat_file(&remote.name, remote_path, cancel), Ok(Some(item)) if item.mod_time.unix_timestamp() != row.last_remote_timestamp);
     let local_changed = |local_path: &str, row: &SyncItem| {
         fs::metadata(local_path).is_ok_and(|m| m.is_file())
             && local_timestamp(Path::new(local_path))
@@ -48,7 +48,10 @@ pub(super) fn preflight(
                 kind: ConflictKind::BothChanged,
             },
             None if two_way
-                && matches!(client.stat(&remote.name, &remote_path, cancel), Ok(Some(item)) if !item.is_dir) =>
+                && matches!(
+                    client.stat_file(&remote.name, &remote_path, cancel),
+                    Ok(Some(_))
+                ) =>
             {
                 Action::Conflict {
                     local_path,
