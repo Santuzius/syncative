@@ -48,8 +48,7 @@ mod update;
 
 use layout::remote_page_auto_excluded;
 
-/// Messages the root application dispatches. Screen-level messages are
-/// wrapped by variants; service results fire their own.
+/// Messages the root application dispatches. Screen-level messages are wrapped by variants; service results fire their own.
 #[derive(Debug, Clone)]
 pub enum Message {
     Main(main_page::Msg),
@@ -102,32 +101,21 @@ pub enum Message {
     Engine(Arc<Snapshot>),
     /// Redraw the countdowns and the tray's "last sync" age.
     Tick,
-    /// Delivered once when the ksni service is live — carries the
-    /// sender the app uses to push status / theme updates back into
-    /// the tray task.
+    /// Delivered once when the ksni service is live — carries the sender the app uses to push status / theme updates back into the tray task.
     TrayReady(mpsc::Sender<TrayUpdate>),
-    /// A tray action from the user (menu click or left-click on the
-    /// icon).
+    /// A tray action from the user (menu click or left-click on the icon).
     TrayClick(TrayAction),
     /// Files a second launch handed over to save in the cloud (`syncative --save`).
     SaveFiles(Vec<std::path::PathBuf>),
-    /// The iced runtime detected (or was just told about) a system
-    /// colour-scheme change. Forwarded to the tray so its rasterised
-    /// glyphs flip tone with the panel.
+    /// The iced runtime detected (or was just told about) a system colour-scheme change. Forwarded to the tray so its rasterised glyphs flip tone with the panel.
     SystemThemeChanged(iced_theme::Mode),
     /// The colour scheme as the portal itself states it, asked after iced reported "no preference"; `None` when it didn't answer.
     SystemThemeConfirmed(Option<iced_theme::Mode>),
     /// There is no tray to sit in; open the window instead of staying invisible.
     TrayUnavailable,
-    /// User-initiated quit — only the tray "Quit Syncative" entry. Handled
-    /// by an immediate `std::process::exit` so we don't wait for
-    /// in-flight FFI calls (notably librclone listings, which expose no
-    /// cancellation handle) to return.
+    /// User-initiated quit — only the tray "Quit Syncative" entry. Handled by an immediate `std::process::exit` so we don't wait for in-flight FFI calls (notably librclone listings, which expose no cancellation handle) to return.
     Quit,
-    /// A window was destroyed (X button, Alt-F4, or our own
-    /// `iced::window::close`). Lets us clear the cached window id so
-    /// the next "Open Syncative" creates a fresh window instead of
-    /// targeting the dead one.
+    /// A window was destroyed (X button, Alt-F4, or our own `iced::window::close`). Lets us clear the cached window id so the next "Open Syncative" creates a fresh window instead of targeting the dead one.
     WindowClosed(window::Id),
     /// Escape pressed outside a text field — closes the topmost dialog / panel.
     Escape,
@@ -154,11 +142,7 @@ pub enum Message {
 
 pub struct SyncativeApp {
     repo: Arc<dyn Repository>,
-    /// Client router — dispatches BackendClient calls per-remote.
-    /// `Arc<ClientRouter>` rather than `Arc<dyn BackendClient>` so the
-    /// add-/delete-remote paths can register / unregister native
-    /// sessions on it; sync code downcasts on the fly (ClientRouter
-    /// implements BackendClient).
+    /// Client router — dispatches BackendClient calls per-remote. `Arc<ClientRouter>` rather than `Arc<dyn BackendClient>` so the add-/delete-remote paths can register / unregister native sessions on it; sync code downcasts on the fly (ClientRouter implements BackendClient).
     rclone: Arc<ClientRouter>,
     /// The sync engine, which runs the passes and keeps their state and logs.
     engine: engine::Handle,
@@ -167,16 +151,13 @@ pub struct SyncativeApp {
     remotes: Vec<Remote>,
     sync_dirs: HashMap<RemoteId, Vec<SyncDir>>,
     selected: Option<RemoteId>,
-    /// Read-only [`text_editor::Content`] mirror of the engine's log
-    /// lines — only for logs the user has expanded, since each one holds
-    /// a fully shaped text buffer. Dropped again on collapse / window close.
+    /// Read-only [`text_editor::Content`] mirror of the engine's log lines — only for logs the user has expanded, since each one holds a fully shaped text buffer. Dropped again on collapse / window close.
     sync_dir_log_content: HashMap<SyncDirId, iced::widget::text_editor::Content>,
-    /// Google Drive remotes still on rclone's retiring shared OAuth client.
+    /// Google Drive remotes on rclone's shared OAuth client, which Google rate limits from 1 April 2027.
     shared_oauth_client: std::collections::HashSet<RemoteId>,
     /// Error from the last add-sync-dir attempt, shown under the form.
     add_sync_dir_error: Option<String>,
-    /// All sync_dirs across every remote, refreshed on navigation changes.
-    /// Used to compute auto-exclusions in the UI.
+    /// All sync_dirs across every remote, refreshed on navigation changes. Used to compute auto-exclusions in the UI.
     all_known_sync_dirs: Vec<SyncDir>,
     /// The sync_dir whose exclusion panel is currently open (at most one).
     exclusion_panel: Option<SyncDirId>,
@@ -198,8 +179,7 @@ pub struct SyncativeApp {
     deferred_clean: Option<(SyncDirId, String, String, u64)>,
     /// Draft remote sub-path for the "add exclusion" form per sync_dir.
     draft_exclusion: HashMap<SyncDirId, String>,
-    /// In-progress (local_path, remote_path) inputs for the Add sync_dir form
-    /// on each remote page.
+    /// In-progress (local_path, remote_path) inputs for the Add sync_dir form on each remote page.
     sync_dir_drafts: HashMap<RemoteId, (String, String)>,
     /// The remote page shows its settings instead of its folders.
     settings_open: bool,
@@ -254,17 +234,13 @@ pub struct SyncativeApp {
     nested_dialog: Option<nested::Dialog>,
     /// In-progress Add Remote form. Some(...) while the screen is shown.
     add_remote_draft: Option<add_remote::Draft>,
-    /// Sender into the ksni subscription task. `Some` once the tray
-    /// handshake has landed; remains `None` if the session has no
-    /// StatusNotifier host.
+    /// Sender into the ksni subscription task. `Some` once the tray handshake has landed; remains `None` if the session has no StatusNotifier host.
     tray_tx: Option<mpsc::Sender<TrayUpdate>>,
     /// Last status pushed to the tray, to skip redundant pushes.
     last_tray_status: Option<tray::TrayStatus>,
     /// Last "every remote is paused" pushed to the tray.
     last_tray_paused: Option<bool>,
-    /// Last system colour-scheme value reported by iced. Cached so
-    /// the [`Message::TrayReady`] handshake can seed the tray with
-    /// the current value before the next change fires.
+    /// Last system colour-scheme value reported by iced. Cached so the [`Message::TrayReady`] handshake can seed the tray with the current value before the next change fires.
     system_theme: iced_theme::Mode,
     /// Compact layout: the drawer with the remotes is open.
     drawer_open: bool,
@@ -282,14 +258,9 @@ pub struct SyncativeApp {
     share: Option<share::Share>,
     /// Room the system bars and the keyboard take (Android); zero on the desktop.
     insets: iced_android::Insets,
-    /// What the user is about to delete, set while the confirmation
-    /// dialog is open. `None` when no dialog is showing.
+    /// What the user is about to delete, set while the confirmation dialog is open. `None` when no dialog is showing.
     pending_delete: Option<remote_page::PendingDelete>,
-    /// Id of the live main window, or `None` when hidden-to-tray. We
-    /// run as an `iced::daemon`: the runtime stays alive with no
-    /// windows, and the tray's "Open Syncative" entry opens (or focuses)
-    /// the window on demand. Tracked here so `Hide` knows what to
-    /// close and `Open` can tell "no window" from "minimised".
+    /// Id of the live main window, or `None` when hidden-to-tray. We run as an `iced::daemon`: the runtime stays alive with no windows, and the tray's "Open Syncative" entry opens (or focuses) the window on demand. Tracked here so `Hide` knows what to close and `Open` can tell "no window" from "minimised".
     window_id: Option<window::Id>,
 }
 
@@ -378,8 +349,7 @@ impl SyncativeApp {
             async move { repo.list_remotes().await.unwrap_or_default() },
             Message::RemotesLoaded,
         );
-        // Seed the cached system theme with whatever iced already knows;
-        // the subscription below picks up subsequent changes.
+        // Seed the cached system theme with whatever iced already knows; the subscription below picks up subsequent changes.
         let initial_theme = iced::system::theme().map(Message::SystemThemeChanged);
         let open = if show_window {
             let (id, opened) = window::open(main_window_settings());
@@ -423,36 +393,23 @@ impl SyncativeApp {
     }
 }
 
-/// True when two local paths overlap — equal, or one is a strict
-/// descendant of the other. Used to reject AddSyncDir requests so all
-/// sync_dirs stay on disjoint subtrees.
+/// True when two local paths overlap — equal, or one is a strict descendant of the other. Used to reject AddSyncDir requests so all sync_dirs stay on disjoint subtrees.
 pub(crate) fn local_paths_overlap(a: &str, b: &str) -> bool {
     crate::util::is_under(a, b) || crate::util::is_under(b, a)
 }
 
-/// Launch the Iced daemon. Blocks until `Message::Quit` calls
-/// `std::process::exit`.
+/// Launch the Iced daemon. Blocks until `Message::Quit` calls `std::process::exit`.
 ///
-/// We use [`iced::daemon`] (not `iced::application`) so the runtime
-/// stays alive even when no window is open — the user closes the
-/// window, the X11/Wayland surface is fully destroyed, the taskbar
-/// entry disappears, and the tray icon remains as the sole UI surface
-/// (matching Signal / Telegram / WhatsApp behaviour). The tray's "Open
-/// Syncative" entry then opens a fresh window via [`window::open`].
+/// We use [`iced::daemon`] (not `iced::application`) so the runtime stays alive even when no window is open — the user closes the window, the X11/Wayland surface is fully destroyed, the taskbar entry disappears, and the tray icon remains as the sole UI surface (matching Signal / Telegram / WhatsApp behaviour). The tray's "Open Syncative" entry then opens a fresh window via [`window::open`].
 ///
-/// Boot opens the window unless `show_window` is unset (`--hidden`, which
-/// the autostart entry passes): at login a pop-up would steal focus. The
-/// user surfaces it through the tray or by launching the binary again.
+/// Boot opens the window unless `show_window` is unset (`--hidden`, which the autostart entry passes): at login a pop-up would steal focus. The user surfaces it through the tray or by launching the binary again.
 pub fn run(
     repo: Arc<dyn Repository>,
     rclone: Arc<ClientRouter>,
     engine: engine::Handle,
     show_window: bool,
 ) -> iced::Result {
-    // Bias iced's default glyph lookup to the sans-serif family so
-    // cosmic-text's fallback layer resolves against the fonts we just
-    // loaded instead of a bare built-in. Without this the ⚠ and
-    // anything beyond basic Latin still falls through to tofu.
+    // Bias iced's default glyph lookup to the sans-serif family so cosmic-text's fallback layer resolves against the fonts we just loaded instead of a bare built-in. Without this the ⚠ and anything beyond basic Latin still falls through to tofu.
     let default_font = theme::UI_FONT;
 
     let mut builder = iced::daemon(
@@ -473,12 +430,7 @@ pub fn run(
     builder.run()
 }
 
-/// Settings for the main Syncative window. Plants the brand icon on
-/// every freshly-opened surface (boot path and tray "Open Syncative")
-/// so the compositor's titlebar / Wayland xdg-toplevel and the
-/// taskbar entry both pick up the bundled `assets/syncative-icon.svg`
-/// — sidesteps relying on a freedesktop hicolor install that may
-/// not exist outside the packaged build.
+/// Settings for the main Syncative window. Plants the brand icon on every freshly-opened surface (boot path and tray "Open Syncative") so the compositor's titlebar / Wayland xdg-toplevel and the taskbar entry both pick up the bundled `assets/syncative-icon.svg` — sidesteps relying on a freedesktop hicolor install that may not exist outside the packaged build.
 pub(crate) fn main_window_settings() -> window::Settings {
     window::Settings {
         icon: crate::branding::window_icon(),

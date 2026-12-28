@@ -17,6 +17,7 @@ For users, see the [README](../README.md) and the [privacy policy](../PRIVACY.md
 - **Providers**
   - [MEGA](providers/mega.md): research notes, plan and progress of the beta provider
   - [ownCloud, Filen, Koofr, Jottacloud](providers/new-providers.md): research notes and plan for four beta providers
+  - [Sign-in through rclone's apps and Google client IDs](providers/rclone-apps.md): Dropbox and OneDrive on rclone's apps, why Google Drive needs the user's own client ID, the guide that creates it
   - [OneDrive](providers/onedrive.md): sign-in, change log, what is untested
 - [To do](todo.md)
 - [img/](img/): screenshots for the README and store pages

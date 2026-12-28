@@ -1,0 +1,18 @@
+# Sign-in through rclone's apps and Google client IDs
+
+Google Drive, Dropbox and OneDrive sign in with rclone's OAuth flow, run in-process (`src/go/authorize.go`, `src/services/auth/oauth.rs`). Without a client ID of the user's own, the flow uses rclone's built-in app for the provider, which all rclone users share.
+
+## Dropbox and OneDrive
+
+Both use rclone's app. Dropbox offers a client ID of the user's own as a second choice ("Sign in with": rclone's app or Own client ID, rclone's app chosen by default); the client ID fields show only with it. The provider's pages and rclone's closing page ("Please go back to rclone") then name rclone, not Syncative: Dropbox's says "mit rclone verknüpfen" (checked 2026-12-28), Microsoft's first sign-in page shows no app name. The add-remote dialog says so (`rclone_app_notice` in `src/screens/add_remote.rs`), for Dropbox only while rclone's app is chosen. See also [OneDrive](onedrive.md).
+
+## Google Drive
+
+Google Drive needs the user's own client ID; rclone's shared one is not offered.
+
+- **Why:** Google limits how fast new users may sign in through rclone's shared client. A test sign-in on 2026-12-28 ended with "Error 403: rate_limit_exceeded" ("This app has reached its maximum sign-in rate"). From 1 April 2027 Google also heavily rate limits the client's API use, because rclone stays on Google's "Standard" billing ([rclone forum, 2026-11-26](https://forum.rclone.org/t/google-drive-and-google-photos-users-action-required/54005/28)). Remotes that signed in on the shared client earlier need no new sign-in, so they should keep working until then; they show a warning bar with *Sign in again*.
+- **No automatic creation:** Google has no public API that creates a Desktop-app OAuth client ([rclone forum](https://forum.rclone.org/t/clientid-automation-winter-is-coming-deadline-closing-in/54145)); the IAP OAuth Admin API made only clients for Identity-Aware Proxy and is [deprecated](https://docs.cloud.google.com/iap/docs/deprecations/migrate-oauth-client).
+- **The guide:** `src/screens/google_guide.rs` leads through the Google Cloud console in seven steps (project, Drive API, Google Auth Platform, Branding, Data Access, Audience, Clients). Each step opens its console page and copies what to enter there; the console links are the ones in Google's [create a project](https://developers.google.com/workspace/guides/create-project) and [Drive API quickstart](https://developers.google.com/workspace/drive/api/quickstart/python) guides. Client ID and secret are asked for after the last step; signing in again starts there. The texts give no time estimate: for a user who hasn't seen the console before it takes about half an hour. Walked through on 2026-12-28 with a new project; the sign-in worked.
+  - **Publish the app:** in "Testing" Google lets the grant expire after 7 days (rclone's [guide](https://rclone.org/drive/#making-your-own-client-id)). Publishing asks for a home page and a privacy policy link in Branding; the user enters a profile of their own and Syncative's `PRIVACY.md`, and adds both domains (e.g. `t.me`, `github.com`) as authorized domains. Google then says the app requires verification, which a client only its owner uses can ignore; until then Google allows 100 sign-ins with sensitive scopes.
+  - **Scope:** only `https://www.googleapis.com/auth/drive`, rclone's default.
+- **A verified Syncative client** would spare users the guide. Google lists the `drive` scope as restricted, which needs restricted-scope verification; backup and sync apps qualify, and the security assessment applies to apps that store or transmit the data on servers ([Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)). Not pursued yet.

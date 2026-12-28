@@ -7,9 +7,7 @@
 //! - Filen (beta) — e-mail + password + optional 2FA code
 //! - Koofr (beta) — e-mail + app password
 //! - Jottacloud (beta) — a personal login token from Jottacloud's web app
-//! - Dropbox / Google Drive / OneDrive — OAuth2 via `rclone authorize`
-//!   (launches the default browser; the user confirms, rclone prints
-//!   the token, we pass it to config/create)
+//! - Dropbox / Google Drive / OneDrive — OAuth2 via `rclone authorize` (launches the default browser; the user confirms, rclone prints the token, we pass it to config/create)
 
 use iced::{
     Alignment, Element, Length,
@@ -21,9 +19,10 @@ use std::sync::Arc;
 use syncative_go::proton::HumanVerification;
 
 use crate::{
+    screens::google_guide,
     services::auth::{AuthorizeHandle, OAuthProvider},
     theme::{self, CAPTION, HEADING, ROW_SPACING, TEXT},
-    widgets::{bullet, icon::accent_icon, text},
+    widgets::{icon::accent_icon, segmented::segmented, text},
 };
 
 #[derive(Debug, Clone)]
@@ -35,6 +34,8 @@ pub enum Msg {
     PassChanged(String),
     TotpChanged(String),
     MailboxPassChanged(String),
+    /// Dropbox: sign in with a client ID of the user's own (`true`) or rclone's app.
+    OwnClientChanged(bool),
     ClientIdChanged(String),
     ClientSecretChanged(String),
     FolderChanged(String),
@@ -47,18 +48,17 @@ pub enum Msg {
     /// Open / copy the OAuth link of a running `rclone authorize`.
     OpenAuthLink,
     CopyAuthLink,
-    /// Open rclone's guide for creating a Google Drive client ID.
-    OpenClientIdGuide,
+    /// Show this step of the guide through creating a Google client ID.
+    GuideStep(usize),
+    /// Open a page of the Google Cloud console the guide leads to.
+    OpenLink(&'static str),
+    /// Copy a value the guide says to enter.
+    Copy(&'static str),
     /// Open the page of Koofr's web app where app passwords are made.
     OpenKoofrAppPasswords,
     /// Open the page of Jottacloud's web app where personal login tokens are made.
     OpenJottacloudLoginToken,
-    /// Copy Syncative's privacy policy link (for the Google consent screen's branding).
-    CopyPrivacyLink,
 }
-
-/// rclone's step-by-step guide for creating a Google Drive OAuth client.
-pub const GDRIVE_CLIENT_ID_GUIDE: &str = "https://rclone.org/drive/#making-your-own-client-id";
 
 /// Syncative's privacy policy, usable as privacy policy link in the Google consent screen's branding.
 pub const PRIVACY_POLICY: &str = "https://github.com/Santuzius/syncative/blob/main/PRIVACY.md";
@@ -84,12 +84,6 @@ impl ProviderKind {
 
     pub fn is_oauth(self) -> bool {
         self.oauth_provider().is_some()
-    }
-
-    /// Google retires rclone's shared OAuth client, so these need the
-    /// user's own client ID + secret.
-    pub fn needs_own_client_id(self) -> bool {
-        matches!(self, ProviderKind::GDrive)
     }
 
     pub fn is_proton_drive(self) -> bool {
@@ -122,9 +116,7 @@ impl ProviderKind {
     }
 }
 
-/// Pick-list wrapper over `ProviderKind`. Kept as a distinct type so
-/// future UI annotations (e.g. per-provider glyphs) have a place to
-/// live without polluting the core enum.
+/// Pick-list wrapper over `ProviderKind`. Kept as a distinct type so future UI annotations (e.g. per-provider glyphs) have a place to live without polluting the core enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ProviderOption(ProviderKind);
 
@@ -202,33 +194,40 @@ pub struct Draft {
     /// The second password of a Proton account in two-password mode.
     pub mailbox_pass: String,
     // OAuth:
+    /// Dropbox: sign in with a client ID of the user's own instead of rclone's app. Google Drive always needs one, OneDrive never offers it.
+    pub own_client: bool,
     pub client_id: String,
     pub client_secret: String,
+    /// Google Drive: the step of the client ID guide on show.
+    pub guide_step: usize,
     // Local folder:
     pub folder: String,
 
     pub error: Option<String>,
-    /// True while `rclone authorize` is running (or the blocking
-    /// WebDAV validation is in flight). Disables the Submit button
-    /// and swaps the header for a "please wait" hint.
+    /// True while `rclone authorize` is running (or the blocking WebDAV validation is in flight). Disables the Submit button and swaps the header for a "please wait" hint.
     pub busy: bool,
-    /// When `Some`, the dialog is a reauthentication flow for an
-    /// existing remote (not a new one). The name and provider are
-    /// locked, submit reuses the existing DB row + session path
-    /// instead of inserting a new one.
+    /// When `Some`, the dialog is a reauthentication flow for an existing remote (not a new one). The name and provider are locked, submit reuses the existing DB row + session path instead of inserting a new one.
     pub reauth: bool,
-    /// Pending Proton human-verification challenge (CAPTCHA). Sent along
-    /// with the next submit once the user has solved it in the browser.
+    /// Pending Proton human-verification challenge (CAPTCHA). Sent along with the next submit once the user has solved it in the browser.
     pub hv: Option<HumanVerification>,
     /// Running OAuth browser flow (cancel handle + authorization link).
     pub oauth: Option<Arc<AuthorizeHandle>>,
-    /// The privacy policy link was copied; the button says so.
-    pub privacy_link_copied: bool,
+    /// The value the user copied last from the client ID guide; its button says so.
+    pub copied: Option<&'static str>,
 }
 
 impl Draft {
-    /// The dialog may be closed: nothing running, or only a browser
-    /// flow that can be cancelled.
+    /// Submit is possible: a provider is chosen, nothing is running, and for Google Drive the guide has reached the client ID fields.
+    pub fn can_submit(&self) -> bool {
+        !self.busy
+            && match self.provider {
+                Some(ProviderKind::GDrive) => self.guide_step >= google_guide::LAST,
+                Some(_) => true,
+                None => false,
+            }
+    }
+
+    /// The dialog may be closed: nothing running, or only a browser flow that can be cancelled.
     pub fn can_cancel(&self) -> bool {
         !self.busy || self.oauth.is_some()
     }
@@ -296,8 +295,19 @@ fn third_party_notice<'a>(company: &str) -> Element<'a, Msg> {
     .into()
 }
 
-/// The dialog card; the app centres it over a dimmed backdrop.
-/// `beta`: the beta features are on, which adds their providers to the picker.
+/// Notice that the pages in the browser (the provider's sign-in and rclone's closing page) name rclone, not Syncative, because Syncative signs in through rclone's app.
+fn rclone_app_notice<'a>() -> Element<'a, Msg> {
+    row![
+        accent_icon(icondata::TbInfoCircleOutline, TEXT + 2.0),
+        text("Syncative signs in through rclone's app, so the pages in your browser name rclone, not Syncative.")
+            .size(TEXT),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// The dialog card; the app centres it over a dimmed backdrop. `beta`: the beta features are on, which adds their providers to the picker.
 pub fn view(draft: &Draft, beta: bool) -> Element<'_, Msg> {
     let changes_folder = draft.reauth && draft.provider.is_some_and(ProviderKind::is_local);
     let heading = text(if changes_folder {
@@ -480,77 +490,62 @@ pub fn view(draft: &Draft, beta: bool) -> Element<'_, Msg> {
                 input("login token", &draft.pass, Msg::PassChanged).secure(true),
             ));
         }
-        Some(p) if p.needs_own_client_id() => {
+        Some(ProviderKind::GDrive) => {
             body = body.push(third_party_notice("Google"));
-            body = body.push(instruction("Google Drive needs your own OAuth client ID. Creating one takes a few minutes in the Google Cloud console — just follow the guide."));
-            body = body.push(
-                column![
-                    instruction("When the guide gets to the consent screen's Branding, enter:"),
-                    bullet("Application home page: your website or social media profile, e.g. https://t.me/YourTelegramName"),
-                    bullet("Application privacy policy link: Syncative's privacy policy (copy it with the button below)"),
-                ]
-                .spacing(4),
-            );
-            body = body.push(
-                row![
-                    button(text("How to create a client ID").size(TEXT))
-                        .padding([6, 14])
-                        .style(theme::button_secondary)
-                        .on_press(Msg::OpenClientIdGuide),
-                    button(
-                        text(if draft.privacy_link_copied {
-                            "Link copied"
-                        } else {
-                            "Copy privacy policy link"
-                        })
-                        .size(TEXT)
+            body = body.push(instruction("Google Drive needs a client ID of your own, which Syncative signs in to Google with. Follow the steps below to create it in the Google Cloud console."));
+            body = body.push(google_guide::view(draft.guide_step, draft.copied));
+            if draft.guide_step >= google_guide::LAST {
+                body = body.push(field(
+                    "Client ID",
+                    input(
+                        "…apps.googleusercontent.com",
+                        &draft.client_id,
+                        Msg::ClientIdChanged,
+                    ),
+                ));
+                body = body.push(field(
+                    "Client secret",
+                    input(
+                        "client secret",
+                        &draft.client_secret,
+                        Msg::ClientSecretChanged,
                     )
-                    .padding([6, 14])
-                    .style(theme::button_secondary)
-                    .on_press(Msg::CopyPrivacyLink),
-                ]
-                .spacing(ROW_SPACING)
-                // On a phone the second button goes below the first instead of squeezing its text.
-                .wrap()
-                .vertical_spacing(ROW_SPACING),
-            );
-            body = body.push(field(
-                "Client ID",
-                input(
-                    "…apps.googleusercontent.com",
-                    &draft.client_id,
-                    Msg::ClientIdChanged,
-                ),
-            ));
-            body = body.push(field(
-                "Client secret",
-                input(
-                    "client secret",
-                    &draft.client_secret,
-                    Msg::ClientSecretChanged,
-                )
-                .secure(true),
-            ));
-            body = body.push(instruction(
-                "Then click Connect and grant access in your browser.",
-            ));
+                    .secure(true),
+                ));
+                body = body.push(instruction("Then click Connect. Google warns that it hasn't verified the app, because it is your own: click the link to Syncative marked unsafe, then allow access."));
+            }
         }
         // rclone's shared app ID only: the sign-in alone, as other OneDrive clients do it.
         Some(ProviderKind::OneDrive) => {
+            body = body.push(rclone_app_notice());
             body = body.push(hint(
                 "Click Connect and sign in with your Microsoft account in your browser.",
             ));
         }
         Some(p) if p.is_oauth() => {
-            body = body.push(hint("Click Connect and grant access in your browser. Client ID and secret are optional — leave them empty to use rclone's defaults."));
             body = body.push(field(
-                "Client ID",
-                input("optional", &draft.client_id, Msg::ClientIdChanged),
+                "Sign in with",
+                segmented(
+                    &[false, true],
+                    |own| if own { "Own client ID" } else { "rclone's app" },
+                    Some(draft.own_client),
+                    Msg::OwnClientChanged,
+                ),
             ));
-            body = body.push(field(
-                "Client secret",
-                input("optional", &draft.client_secret, Msg::ClientSecretChanged).secure(true),
-            ));
+            if draft.own_client {
+                body = body.push(field(
+                    "Client ID",
+                    input("app key", &draft.client_id, Msg::ClientIdChanged),
+                ));
+                body = body.push(field(
+                    "Client secret",
+                    input("app secret", &draft.client_secret, Msg::ClientSecretChanged)
+                        .secure(true),
+                ));
+            } else {
+                body = body.push(rclone_app_notice());
+            }
+            body = body.push(hint("Click Connect and grant access in your browser."));
         }
         Some(_) | None => {}
     }
@@ -625,7 +620,7 @@ pub fn view(draft: &Draft, beta: bool) -> Element<'_, Msg> {
     let submit = button(text(submit_label).size(TEXT))
         .padding([6, 16])
         .style(theme::button_primary)
-        .on_press_maybe((!draft.busy && draft.provider.is_some()).then_some(Msg::Submit));
+        .on_press_maybe(draft.can_submit().then_some(Msg::Submit));
     let cancel = button(text("Cancel").size(TEXT))
         .padding([6, 16])
         .style(theme::button_secondary)

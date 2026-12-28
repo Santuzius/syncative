@@ -5,6 +5,7 @@ pub mod about;
 pub mod add_remote;
 pub mod conflict;
 pub mod folder_picker;
+pub mod google_guide;
 pub mod main_page;
 pub mod nested;
 pub mod preferences;

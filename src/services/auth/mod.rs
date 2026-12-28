@@ -7,8 +7,7 @@
 //! - [`local`] — a folder on this device (rclone's `alias`), beta.
 //! - [`mega`] — MEGA (e-mail + password + optional 2FA code), beta.
 //! - [`oauth`] — Dropbox / Google Drive / OneDrive (rclone's `authorize` flow, run in-process).
-//! - [`proton`] — Proton Drive (username + password + optional 2FA, no
-//!   browser step; native Go client, no rclone in the path).
+//! - [`proton`] — Proton Drive (username + password + optional 2FA, no browser step; native Go client, no rclone in the path).
 
 pub mod dav;
 pub mod filen;
@@ -19,8 +18,7 @@ pub mod mega;
 pub mod oauth;
 pub mod proton;
 
-// Public re-exports so call sites at `crate::services::auth::add_dav_remote`
-// keep working without forcing every caller to spell out the submodule.
+// Public re-exports so call sites at `crate::services::auth::add_dav_remote` keep working without forcing every caller to spell out the submodule.
 pub use dav::{add_dav_remote, reauth_dav_remote, server_vendor};
 pub use filen::{add_filen_remote, reauth_filen_remote};
 pub use jottacloud::{add_jottacloud_remote, reauth_jottacloud_remote};

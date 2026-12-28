@@ -1,5 +1,4 @@
-//! Remote-level message handlers: load list, add/reauth, delete,
-//! refresh, navigation.
+//! Remote-level message handlers: load list, add/reauth, delete, refresh, navigation.
 
 use iced::Task;
 
@@ -31,8 +30,7 @@ impl SyncativeApp {
             .filter(|r| self.rclone.uses_shared_oauth_client(&r.name))
             .map(|r| r.id)
             .collect();
-        // Keep a remote selected whenever there is one, so the window
-        // never opens on an empty pane; (re)load its folders if needed.
+        // Keep a remote selected whenever there is one, so the window never opens on an empty pane; (re)load its folders if needed.
         let selected = self
             .selected
             .filter(|id| self.remotes.iter().any(|r| r.id == *id))
@@ -55,13 +53,10 @@ impl SyncativeApp {
         Task::batch([all_dirs, select])
     }
 
-    /// Handle [`main_page::Msg::Selected`] — navigate to a remote and
-    /// kick off two parallel reads (this remote's sync_dirs + the
-    /// global sync_dirs list for auto-exclusion).
+    /// Handle [`main_page::Msg::Selected`] — navigate to a remote and kick off two parallel reads (this remote's sync_dirs + the global sync_dirs list for auto-exclusion).
     pub(in crate::app) fn handle_remote_selected(&mut self, id: RemoteId) -> Task<Message> {
         if self.selected != Some(id) {
-            // Per-page UI state doesn't carry over to another remote;
-            // expanded logs are dropped to free their text buffers.
+            // Per-page UI state doesn't carry over to another remote; expanded logs are dropped to free their text buffers.
             self.add_sync_dir_error = None;
             self.exclusion_panel = None;
             self.settings_open = false;
@@ -85,23 +80,19 @@ impl SyncativeApp {
         ])
     }
 
-    /// Handle [`main_page::Msg::RefreshAll`] — start a sync pass for
-    /// every enabled, idle remote.
+    /// Handle [`main_page::Msg::RefreshAll`] — start a sync pass for every enabled, idle remote.
     pub(in crate::app) fn handle_refresh_all(&mut self) -> Task<Message> {
         self.engine.send(Command::SyncAll);
         Task::none()
     }
 
-    /// Handle [`main_page::Msg::AddRemote`] — open the Add Remote
-    /// dialog with a fresh draft.
+    /// Handle [`main_page::Msg::AddRemote`] — open the Add Remote dialog with a fresh draft.
     pub(in crate::app) fn handle_open_add_remote(&mut self) -> Task<Message> {
         self.add_remote_draft = Some(add_remote::Draft::default());
         Task::none()
     }
 
-    /// Handle [`Message::AddRemote`] — drive the add/reauth dialog
-    /// state machine (form-field updates plus `Submit` dispatching to
-    /// the appropriate auth flow).
+    /// Handle [`Message::AddRemote`] — drive the add/reauth dialog state machine (form-field updates plus `Submit` dispatching to the appropriate auth flow).
     pub(in crate::app) fn handle_add_remote_msg(&mut self, sub: add_remote::Msg) -> Task<Message> {
         let Some(draft) = self.add_remote_draft.as_mut() else {
             return Task::none();
@@ -109,8 +100,7 @@ impl SyncativeApp {
         match sub {
             add_remote::Msg::NameChanged(s) => draft.name = s,
             add_remote::Msg::ProviderChanged(p) => {
-                // Suggest a name (unique among the existing remotes)
-                // until the user types their own.
+                // Suggest a name (unique among the existing remotes) until the user types their own.
                 let suggested = |p: add_remote::ProviderKind| p.to_string().replace(' ', "");
                 if draft.name.trim().is_empty()
                     || draft
@@ -137,6 +127,10 @@ impl SyncativeApp {
             add_remote::Msg::PassChanged(s) => draft.pass = s,
             add_remote::Msg::TotpChanged(s) => draft.totp = s,
             add_remote::Msg::MailboxPassChanged(s) => draft.mailbox_pass = s,
+            add_remote::Msg::OwnClientChanged(own) => {
+                draft.own_client = own;
+                draft.error = None;
+            }
             add_remote::Msg::ClientIdChanged(s) => draft.client_id = s,
             add_remote::Msg::ClientSecretChanged(s) => draft.client_secret = s,
             add_remote::Msg::FolderChanged(s) => {
@@ -165,8 +159,7 @@ impl SyncativeApp {
                 }
             }
             add_remote::Msg::Cancel => {
-                // Stops a pending authorization; its result then
-                // arrives as a cancellation and is ignored.
+                // Stops a pending authorization; its result then arrives as a cancellation and is ignored.
                 if let Some(handle) = &draft.oauth {
                     handle.cancel();
                 }
@@ -179,12 +172,14 @@ impl SyncativeApp {
             add_remote::Msg::OpenJottacloudLoginToken => {
                 open_in_browser(crate::services::auth::jottacloud::LOGIN_TOKENS)
             }
-            add_remote::Msg::OpenClientIdGuide => {
-                open_in_browser(add_remote::GDRIVE_CLIENT_ID_GUIDE)
+            add_remote::Msg::GuideStep(step) => {
+                draft.guide_step = step;
+                draft.copied = None;
             }
-            add_remote::Msg::CopyPrivacyLink => {
-                draft.privacy_link_copied = true;
-                return iced::clipboard::write(add_remote::PRIVACY_POLICY.to_owned());
+            add_remote::Msg::OpenLink(url) => open_in_browser(url),
+            add_remote::Msg::Copy(value) => {
+                draft.copied = Some(value);
+                return iced::clipboard::write(value.to_owned());
             }
             add_remote::Msg::OpenAuthLink => {
                 if let Some(url) = draft.oauth.as_ref().and_then(|h| h.url()) {
@@ -334,14 +329,24 @@ impl SyncativeApp {
                         })
                     }
                 } else if let Some(provider) = kind.oauth_provider() {
-                    let client_id = draft.client_id.trim().to_owned();
-                    let client_secret = draft.client_secret.trim().to_owned();
-                    if kind.needs_own_client_id()
-                        && (client_id.is_empty() || client_secret.is_empty())
-                    {
-                        draft.error = Some(
-                            "Enter your own client ID and secret — see \"How to create a client ID\".".to_owned(),
-                        );
+                    // Without the own client chosen, fields typed in before switching back don't count: an empty ID means rclone's app.
+                    let own = kind == ProviderKind::GDrive
+                        || (kind == ProviderKind::Dropbox && draft.own_client);
+                    let (client_id, client_secret) = if own {
+                        (
+                            draft.client_id.trim().to_owned(),
+                            draft.client_secret.trim().to_owned(),
+                        )
+                    } else {
+                        (String::new(), String::new())
+                    };
+                    if own && (client_id.is_empty() || client_secret.is_empty()) {
+                        draft.error = Some(if kind == ProviderKind::GDrive {
+                            "Enter the client ID and the client secret Google showed you."
+                                .to_owned()
+                        } else {
+                            "Enter the client ID and the client secret of your app.".to_owned()
+                        });
                         return Task::none();
                     }
                     let handle = std::sync::Arc::new(auth::AuthorizeHandle::default());
@@ -389,14 +394,9 @@ impl SyncativeApp {
         Task::none()
     }
 
-    /// Handle [`Message::AddRemoteResult(Ok)`] — close the dialog,
-    /// make sure the remote is enabled, have the engine clear the auth
-    /// flag and sync it, and reload the remotes list.
+    /// Handle [`Message::AddRemoteResult(Ok)`] — close the dialog, make sure the remote is enabled, have the engine clear the auth flag and sync it, and reload the remotes list.
     ///
-    /// Re-enabling covers remotes that older versions auto-paused on an
-    /// auth failure: signing in again is the user saying "sync this".
-    /// The policy is persisted *before* the engine and the list reload
-    /// so neither can read the stale `enabled = false` back.
+    /// Re-enabling covers remotes that older versions auto-paused on an auth failure: signing in again is the user saying "sync this". The policy is persisted *before* the engine and the list reload so neither can read the stale `enabled = false` back.
     pub(in crate::app) fn handle_add_remote_result_ok(&mut self, id: RemoteId) -> Task<Message> {
         self.add_remote_draft = None;
         self.selected = Some(id);
@@ -421,12 +421,9 @@ impl SyncativeApp {
         )
     }
 
-    /// Handle [`Message::AddRemoteResult(Err)`] — surface the message
-    /// inside the open draft.
+    /// Handle [`Message::AddRemoteResult(Err)`] — surface the message inside the open draft.
     ///
-    /// A human-verification request isn't an error the user can fix in
-    /// the form: open the challenge in the browser right away and keep
-    /// it on the draft, so the next submit retries with its token.
+    /// A human-verification request isn't an error the user can fix in the form: open the challenge in the browser right away and keep it on the draft, so the next submit retries with its token.
     pub(in crate::app) fn handle_add_remote_result_err(&mut self, msg: String) -> Task<Message> {
         if msg == crate::services::auth::AUTHORIZE_CANCELLED {
             return Task::none();
@@ -446,16 +443,13 @@ impl SyncativeApp {
         Task::none()
     }
 
-    /// Handle [`remote_page::Msg::RefreshNow`] — kick a fresh pass
-    /// (the engine queues it if one is already in flight).
+    /// Handle [`remote_page::Msg::RefreshNow`] — kick a fresh pass (the engine queues it if one is already in flight).
     pub(in crate::app) fn handle_refresh_now(&mut self, id: RemoteId) -> Task<Message> {
         self.engine.send(Command::SyncNow(id));
         Task::none()
     }
 
-    /// Handle [`remote_page::Msg::RequestDeleteRemote`] — open the
-    /// OK/Cancel dialog. The actual delete is deferred until the user
-    /// presses OK ([`Message::Remote(remote_page::Msg::ConfirmDelete)`]).
+    /// Handle [`remote_page::Msg::RequestDeleteRemote`] — open the OK/Cancel dialog. The actual delete is deferred until the user presses OK ([`Message::Remote(remote_page::Msg::ConfirmDelete)`]).
     pub(in crate::app) fn handle_request_delete_remote(
         &mut self,
         id: RemoteId,
@@ -465,9 +459,7 @@ impl SyncativeApp {
         Task::none()
     }
 
-    /// Handle [`remote_page::Msg::RequestDeleteSyncDir`] — open the
-    /// OK/Cancel dialog. The actual delete is deferred until the user
-    /// presses OK ([`Message::Remote(remote_page::Msg::ConfirmDelete)`]).
+    /// Handle [`remote_page::Msg::RequestDeleteSyncDir`] — open the OK/Cancel dialog. The actual delete is deferred until the user presses OK ([`Message::Remote(remote_page::Msg::ConfirmDelete)`]).
     pub(in crate::app) fn handle_request_delete_sync_dir(
         &mut self,
         local: String,
@@ -482,8 +474,7 @@ impl SyncativeApp {
         Task::none()
     }
 
-    /// Handle [`remote_page::Msg::ConfirmDelete`] — execute the
-    /// pending delete (if any) and clear the dialog state.
+    /// Handle [`remote_page::Msg::ConfirmDelete`] — execute the pending delete (if any) and clear the dialog state.
     pub(in crate::app) fn handle_confirm_delete(&mut self) -> Task<Message> {
         match self.pending_delete.take() {
             Some(remote_page::PendingDelete::Remote(id, name)) => {
@@ -503,17 +494,13 @@ impl SyncativeApp {
         }
     }
 
-    /// Handle [`remote_page::Msg::CancelDelete`] — drop the pending
-    /// delete and close the dialog without acting.
+    /// Handle [`remote_page::Msg::CancelDelete`] — drop the pending delete and close the dialog without acting.
     pub(in crate::app) fn handle_cancel_delete(&mut self) -> Task<Message> {
         self.pending_delete = None;
         Task::none()
     }
 
-    /// Handle [`remote_page::Msg::DeleteRemote`] — drop in-memory
-    /// state, unregister from the router, kick off the DB cascade and
-    /// rclone-side delete, then let the engine forget the remote (which
-    /// stops a running pass) and reload the list.
+    /// Handle [`remote_page::Msg::DeleteRemote`] — drop in-memory state, unregister from the router, kick off the DB cascade and rclone-side delete, then let the engine forget the remote (which stops a running pass) and reload the list.
     pub(in crate::app) fn handle_delete_remote(
         &mut self,
         id: RemoteId,
@@ -530,8 +517,7 @@ impl SyncativeApp {
         self.sync_dirs.remove(&id);
         self.sync_dir_drafts.remove(&id);
         self.remotes.retain(|r| r.id != id);
-        // Drop any native-proton override so the router stops routing
-        // its (now-gone) name to a stale session.
+        // Drop any native-proton override so the router stops routing its (now-gone) name to a stale session.
         self.rclone.unregister(&name);
         let repo_blocking = self.repo.clone();
         let repo_after = self.repo.clone();
@@ -558,9 +544,7 @@ impl SyncativeApp {
         )
     }
 
-    /// Handle [`remote_page::Msg::Reauthenticate`] — open the Add
-    /// Remote dialog pre-filled for reauth (name + provider locked,
-    /// the user enters fresh credentials).
+    /// Handle [`remote_page::Msg::Reauthenticate`] — open the Add Remote dialog pre-filled for reauth (name + provider locked, the user enters fresh credentials).
     pub(in crate::app) fn handle_reauthenticate(
         &mut self,
         id: RemoteId,
@@ -573,6 +557,8 @@ impl SyncativeApp {
             .and_then(|r| r.provider_kind);
         let mut draft = add_remote::Draft {
             provider,
+            // Google Drive: someone signing in again likely has a client ID already; Back leads to the guide.
+            guide_step: crate::screens::google_guide::LAST,
             ..Default::default()
         };
         // Nextcloud and ownCloud: where and as whom stay as they were; only the password is asked for again.
@@ -607,6 +593,23 @@ impl SyncativeApp {
         }
         if let Some(folder) = crate::services::auth::local_folder(&*self.rclone, &name) {
             draft.folder = folder;
+        }
+        // Dropbox: a remote set up with an own client ID signs in with it again; the secret is asked for again.
+        if let Some(client_id) = self
+            .rclone
+            .config(&name)
+            .filter(|c| {
+                c.get("type").and_then(|v| v.as_str()) == Some(ProviderKind::Dropbox.rclone_type())
+            })
+            .and_then(|c| {
+                c.get("client_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned)
+            })
+            .filter(|id| !id.is_empty())
+        {
+            draft.own_client = true;
+            draft.client_id = client_id;
         }
         draft.name = name;
         draft.reauth = true;

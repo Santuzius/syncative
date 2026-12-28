@@ -56,10 +56,7 @@ impl AuthorizeHandle {
 /// Error returned when the user cancelled the browser flow.
 pub const AUTHORIZE_CANCELLED: &str = "Authorization cancelled.";
 
-/// OAuth2 like `rclone authorize`. Blocks until the user finishes the
-/// browser flow or cancels it through `handle`; meant to run on a
-/// blocking tokio task. `client_id`/`client_secret` override rclone's
-/// built-in defaults.
+/// OAuth2 like `rclone authorize`. Blocks until the user finishes the browser flow or cancels it through `handle`; meant to run on a blocking tokio task. `client_id`/`client_secret` override rclone's built-in defaults.
 pub fn add_oauth_remote(
     name: &str,
     provider: OAuthProvider,
@@ -76,12 +73,7 @@ pub fn add_oauth_remote(
     util::await_future(repo.insert_remote(name.to_owned())).map_err(|e| e.to_string())
 }
 
-/// Reauthenticate an existing OAuth-backed remote (Dropbox / Google
-/// Drive / OneDrive). Re-runs the authorization for fresh tokens, then
-/// replaces the rclone config entry under the same name so the new
-/// token takes effect. Leaves the DB row untouched — same id, same
-/// name, same sync_dirs — so the user's configuration survives the
-/// reauth unchanged.
+/// Reauthenticate an existing OAuth-backed remote (Dropbox / Google Drive / OneDrive). Re-runs the authorization for fresh tokens, then replaces the rclone config entry under the same name so the new token takes effect. Leaves the DB row untouched — same id, same name, same sync_dirs — so the user's configuration survives the reauth unchanged.
 pub fn reauth_oauth_remote(
     name: &str,
     provider: OAuthProvider,

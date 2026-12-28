@@ -194,7 +194,7 @@ pub struct Page<'a> {
     /// The device has no network; nothing is scheduled until it has.
     pub device_offline: bool,
     pub dirs: Vec<Folder<'a>>,
-    /// Google Drive remote still on rclone's retiring shared OAuth client.
+    /// Google Drive remote on rclone's shared OAuth client, which Google rate limits from 1 April 2027.
     pub shared_oauth_client: bool,
     /// Space at the provider, as last fetched at a pass end or when the page opened; `None` while unknown or the backend has no quota.
     pub usage: Option<RemoteUsage>,
@@ -284,8 +284,7 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a, Msg> {
 
     let mut body = column![].spacing(SECTION_SPACING);
 
-    // The provider's space directly under the header separator, closed by a second
-    // hairline; the first section under that line attaches with a tight gap (under_strip).
+    // The provider's space directly under the header separator, closed by a second hairline; the first section under that line attaches with a tight gap (under_strip).
     let mut strip = page.usage.map(|usage| {
         column![
             usage_row(usage),
@@ -326,7 +325,7 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a, Msg> {
             container(
                 row![
                     icon(icondata::TbAlertTriangleOutline, 20.0),
-                    text("This remote uses rclone's shared Google client ID, which Google retires during 2026. Sign in again with your own client ID to keep syncing.")
+                    text("This remote uses rclone's shared Google app, which Google limits heavily from 1 April 2027: syncing may then slow down or fail. Sign in again with a client ID of your own.")
                         .size(TEXT)
                         .width(Length::Fill),
                     button(text("Sign in again").size(TEXT))
@@ -384,8 +383,7 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a, Msg> {
     .into()
 }
 
-/// The first section pushed after the usage strip hangs 8 px under its hairline
-/// instead of a full section spacing; every later section uses the body spacing.
+/// The first section pushed after the usage strip hangs 8 px under its hairline instead of a full section spacing; every later section uses the body spacing.
 fn under_strip<'a>(
     strip: &mut Option<Column<'a, Msg>>,
     element: impl Into<Element<'a, Msg>>,
