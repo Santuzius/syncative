@@ -14,6 +14,8 @@ import (
 	"context"
 	"errors"
 
+	"syncative/go/proton/extras"
+
 	"github.com/ProtonMail/go-proton-api"
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 )
@@ -80,14 +82,25 @@ func (s *Session) bootstrapDrive(ctx context.Context) error {
 		return err
 	}
 
-	rootLink, err := s.c.GetLink(ctx, mainShare.ShareID, mainShare.LinkID)
+	ownKeys, err := publicKeysOf(s.addrKRs)
 	if err != nil {
 		return err
+	}
+
+	rootLink, err := extras.GetLink(ctx, s.protonextAuth(), mainShare.ShareID, mainShare.LinkID)
+	if err != nil {
+		return err
+	}
+
+	if rootLink.SignatureEmail == "" {
+		// The owner always signs it: the API no longer names signers where Link expects them, and every item looks like an anonymous upload.
+		logf("drive: Proton doesn't say who signed the drive's root; items signed by others can't be verified.")
 	}
 
 	s.mainShare = &mainShare
 	s.mainShareKR = mainShareKR
 	s.defaultAddrKR = addrKR
+	s.ownKeys = ownKeys
 	s.rootLink = &rootLink
 	s.signatureAddress = mainShare.Creator
 	s.volumeID = volumeID
@@ -100,7 +113,7 @@ func (s *Session) bootstrapDrive(ctx context.Context) error {
 // linkKR returns `link`'s own unlocked node keyring, caching the
 // result. For the root link the parent KR is the main share KR;
 // otherwise we walk the parent chain (also cached).
-func (s *Session) linkKR(ctx context.Context, link *proton.Link) (*crypto.KeyRing, error) {
+func (s *Session) linkKR(ctx context.Context, link *extras.Link) (*crypto.KeyRing, error) {
 	if cached, ok := s.cachedKR(link.LinkID); ok {
 		return cached, nil
 	}
@@ -114,7 +127,7 @@ func (s *Session) linkKR(ctx context.Context, link *proton.Link) (*crypto.KeyRin
 		}
 		parentKR = pkr
 	}
-	kr, err := link.GetKeyRing(parentKR, s.defaultAddrKR)
+	kr, err := s.nodeKR(ctx, link, parentKR)
 	if err != nil {
 		return nil, err
 	}
@@ -142,11 +155,11 @@ func (s *Session) linkKRByID(ctx context.Context, linkID string) (*crypto.KeyRin
 // getLink returns link metadata by ID, using the session cache when
 // available. Every link fetched from the API is cached so subsequent
 // keyring-chain walks don't re-fetch the same link.
-func (s *Session) getLink(ctx context.Context, linkID string) (proton.Link, error) {
+func (s *Session) getLink(ctx context.Context, linkID string) (extras.Link, error) {
 	if cached, ok := s.cachedLink(linkID); ok {
 		return cached, nil
 	}
-	link, err := s.c.GetLink(ctx, s.mainShare.ShareID, linkID)
+	link, err := extras.GetLink(ctx, s.protonextAuth(), s.mainShare.ShareID, linkID)
 	if err != nil {
 		return link, err
 	}
@@ -155,7 +168,7 @@ func (s *Session) getLink(ctx context.Context, linkID string) (proton.Link, erro
 }
 
 // cachedLink returns the cached metadata of `linkID`.
-func (s *Session) cachedLink(linkID string) (proton.Link, bool) {
+func (s *Session) cachedLink(linkID string) (extras.Link, bool) {
 	s.cacheMu.Lock()
 	defer s.cacheMu.Unlock()
 	link, ok := s.linkCache[linkID]
@@ -163,7 +176,7 @@ func (s *Session) cachedLink(linkID string) (proton.Link, bool) {
 }
 
 // cacheLink stores `link`'s metadata.
-func (s *Session) cacheLink(link proton.Link) {
+func (s *Session) cacheLink(link extras.Link) {
 	s.cacheMu.Lock()
 	defer s.cacheMu.Unlock()
 	if s.linkCache != nil {

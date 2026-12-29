@@ -22,7 +22,7 @@ const maxEventPages = 20
 // volumeEvent is one entry of the volume's event log: the changed link as it is now.
 type volumeEvent struct {
 	EventType proton.LinkEventType
-	Link      proton.Link
+	Link      extras.Link
 }
 
 // Change is one link of the event log as it is now.
@@ -120,7 +120,7 @@ func (s *Session) change(ctx context.Context, raw json.RawMessage) (Change, bool
 	if err != nil {
 		return Change{}, false, err
 	}
-	name, err := link.GetName(parentKR, s.defaultAddrKR)
+	name, err := s.linkName(ctx, &link, parentKR)
 	if err != nil {
 		return Change{}, false, err
 	}

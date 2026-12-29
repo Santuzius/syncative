@@ -16,7 +16,7 @@ const childrenPageSize = 150
 
 // Child is a link of a folder listing with its active revision's encrypted extended attributes ("" when the listing has none), which upstream's Link drops.
 type Child struct {
-	proton.Link
+	Link
 	XAttr string
 }
 

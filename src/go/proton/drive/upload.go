@@ -172,7 +172,7 @@ func (s *Session) createFileDraft(
 	if err != nil {
 		return "", "", nil, nil, err
 	}
-	parentHashKey, err := parentLink.GetHashKey(parentNodeKR)
+	parentHashKey, err := s.hashKey(ctx, &parentLink, parentNodeKR)
 	if err != nil {
 		return "", "", nil, nil, err
 	}
@@ -292,10 +292,10 @@ func (s *Session) createFileDraft(
 //     encrypt with the same content key the server expects.
 func (s *Session) reconcileExistingFileLink(
 	ctx context.Context,
-	parentLink *proton.Link,
+	parentLink *extras.Link,
 	parentNodeKR *crypto.KeyRing,
 	parentHashKey []byte,
-	existingLink *proton.Link,
+	existingLink *extras.Link,
 	name string,
 	localSHA1 func() (string, error),
 ) (string, string, *crypto.SessionKey, *crypto.KeyRing, error) {
@@ -347,11 +347,11 @@ func (s *Session) reconcileExistingFileLink(
 	// Use the *existing* file's keyring and session key, not the
 	// freshly-generated ones. The server expects blocks encrypted
 	// with the original file's content key.
-	existNodeKR, err := existingLink.GetKeyRing(parentNodeKR, s.defaultAddrKR)
+	existNodeKR, err := s.nodeKR(ctx, existingLink, parentNodeKR)
 	if err != nil {
 		return "", "", nil, nil, err
 	}
-	existSessionKey, err := existingLink.GetSessionKey(existNodeKR)
+	existSessionKey, err := s.contentKey(ctx, existingLink, existNodeKR)
 	if err != nil {
 		return "", "", nil, nil, err
 	}
@@ -367,7 +367,7 @@ func (s *Session) reconcileExistingFileLink(
 // link was holding is now free, so the server accepts the new draft.
 func (s *Session) createFreshFileDraft(
 	ctx context.Context,
-	parentLink *proton.Link,
+	parentLink *extras.Link,
 	parentNodeKR *crypto.KeyRing,
 	parentHashKey []byte,
 	name string,
@@ -420,7 +420,7 @@ func (s *Session) createFreshFileDraft(
 // falls back to `findAnyChildFileByName`.
 //
 // Among active duplicates the lowest link ID wins (ChildNamed).
-func (s *Session) findActiveChildFileByName(ctx context.Context, parentLinkID, name string) (*proton.Link, error) {
+func (s *Session) findActiveChildFileByName(ctx context.Context, parentLinkID, name string) (*extras.Link, error) {
 	items, err := s.Children(ctx, parentLinkID)
 	if err != nil {
 		return nil, err
@@ -481,7 +481,7 @@ func ghostStateLabel(s proton.LinkState) string {
 //     between different duplicates (the cascade pattern the user
 //     saw where each CreateFile attempt logged a different
 //     conflicting linkID).
-func (s *Session) findAnyChildFileByName(ctx context.Context, parentLinkID, name string) (*proton.Link, error) {
+func (s *Session) findAnyChildFileByName(ctx context.Context, parentLinkID, name string) (*extras.Link, error) {
 	// ListAllChildren fetches with showAll=true and does NOT filter
 	// by state, so trashed/draft/deleted links are included.
 	allEntries, err := s.ListAllChildren(ctx, parentLinkID)
@@ -532,7 +532,7 @@ func (s *Session) findAnyChildFileByName(ctx context.Context, parentLinkID, name
 //   - If there is no draft, a new revision is created directly.
 //
 // Returns (revisionID, needRetry, error).
-func (s *Session) handleRevisionConflict(ctx context.Context, link *proton.Link) (string, bool, error) {
+func (s *Session) handleRevisionConflict(ctx context.Context, link *extras.Link) (string, bool, error) {
 	linkID := link.LinkID
 
 	revisions, err := s.c.ListRevisions(ctx, s.mainShare.ShareID, linkID)
@@ -774,7 +774,7 @@ func (s *Session) commitRevision(
 // the normal upload path.
 func (s *Session) contentAlreadyMatches(
 	ctx context.Context,
-	link *proton.Link,
+	link *extras.Link,
 	parentNodeKR *crypto.KeyRing,
 	localSHA1 func() (string, error),
 ) bool {
@@ -785,7 +785,7 @@ func (s *Session) contentAlreadyMatches(
 	if revID == "" {
 		return false
 	}
-	nodeKR, err := link.GetKeyRing(parentNodeKR, s.defaultAddrKR)
+	nodeKR, err := s.nodeKR(ctx, link, parentNodeKR)
 	if err != nil {
 		return false
 	}
@@ -796,7 +796,7 @@ func (s *Session) contentAlreadyMatches(
 	if err != nil || rev.XAttr == "" {
 		return false
 	}
-	xa, err := extras.DecryptRevisionXAttr(rev.XAttr, s.defaultAddrKR, nodeKR)
+	xa, err := s.revisionXAttr(ctx, rev.XAttr, link.ContentSigner(), nodeKR)
 	if err != nil || xa == nil {
 		return false
 	}

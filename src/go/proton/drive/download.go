@@ -1,6 +1,6 @@
 package drive
 
-// Fetching a file revision's blocks for Open (nodes.go), ported from Proton-API-Bridge/file_download.go. `getRevisionAllBlocks` pages through `Client.GetRevision` to collect every block of a revision; Bridge relied on a flattened view that upstream doesn't expose. Block signatures are checked with the default address keyring, the single-account assumption folder.go makes too: Proton's block signatures are owner-signed.
+// Fetching a file revision's blocks for Open (nodes.go), ported from Proton-API-Bridge/file_download.go. `getRevisionAllBlocks` pages through `Client.GetRevision` to collect every block of a revision; Bridge relied on a flattened view that upstream doesn't expose. Who signed the blocks is checked in signers.go.
 
 import (
 	"context"

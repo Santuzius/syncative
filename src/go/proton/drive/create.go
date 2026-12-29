@@ -54,7 +54,7 @@ func (s *Session) CreateFolder(ctx context.Context, parentLinkID, name string) (
 	if err != nil {
 		return "", err
 	}
-	parentHashKey, err := parentLink.GetHashKey(parentNodeKR)
+	parentHashKey, err := s.hashKey(ctx, &parentLink, parentNodeKR)
 	if err != nil {
 		return "", err
 	}

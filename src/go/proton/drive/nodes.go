@@ -5,6 +5,7 @@ package drive
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"time"
@@ -17,7 +18,7 @@ import (
 
 // Item is an active link of a folder listing with its decrypted name.
 type Item struct {
-	Link proton.Link
+	Link extras.Link
 	Name string
 	// xattr is the active revision's encrypted extended attributes from the listing; "" when it had none.
 	xattr string
@@ -77,7 +78,7 @@ func (s *Session) childrenIn(ctx context.Context, folderID string, state proton.
 		if child.Link.State != state {
 			continue
 		}
-		name, err := child.Link.GetName(folderKR, s.defaultAddrKR)
+		name, err := s.linkName(ctx, &child.Link, folderKR)
 		if err != nil {
 			return nil, err
 		}
@@ -113,7 +114,7 @@ func (s *Session) ItemByID(ctx context.Context, linkID string) (*Item, error) {
 		if err != nil {
 			return nil, err
 		}
-		if item.Name, err = link.GetName(parentKR, s.defaultAddrKR); err != nil {
+		if item.Name, err = s.linkName(ctx, &link, parentKR); err != nil {
 			return nil, err
 		}
 	}
@@ -146,7 +147,12 @@ func (s *Session) Attrs(ctx context.Context, item *Item) (*FileAttrs, error) {
 		if err != nil {
 			return nil, err
 		}
-		xa, err := extras.DecryptRevisionXAttr(armored, s.defaultAddrKR, nodeKR)
+		xa, err := s.revisionXAttr(ctx, armored, item.Link.ContentSigner(), nodeKR)
+		var lookup *signerLookupError
+		if errors.As(err, &lookup) {
+			// Nothing to keep: the next call may get the signer's keys.
+			return nil, err
+		}
 		if err == nil && xa != nil {
 			attrs.Size = xa.Size
 			attrs.SHA1 = strings.ToLower(xa.Digests["SHA1"])
@@ -165,12 +171,12 @@ func (s *Session) Attrs(ctx context.Context, item *Item) (*FileAttrs, error) {
 }
 
 // fileKR unlocks a file's node keyring through its folder's; not cached, as a large folder would keep a keyring per file.
-func (s *Session) fileKR(ctx context.Context, link *proton.Link) (*crypto.KeyRing, error) {
+func (s *Session) fileKR(ctx context.Context, link *extras.Link) (*crypto.KeyRing, error) {
 	parentKR, err := s.linkKRByID(ctx, link.ParentLinkID)
 	if err != nil {
 		return nil, err
 	}
-	return link.GetKeyRing(parentKR, s.defaultAddrKR)
+	return s.nodeKR(ctx, link, parentKR)
 }
 
 // folderKeys returns folder `folderID`'s node keyring and the key its children's names are hashed with.
@@ -186,7 +192,7 @@ func (s *Session) folderKeys(ctx context.Context, folderID string) (*crypto.KeyR
 	if err != nil {
 		return nil, nil, err
 	}
-	hashKey, err := folder.GetHashKey(kr)
+	hashKey, err := s.hashKey(ctx, &folder, kr)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -276,7 +282,7 @@ func (s *Session) Open(ctx context.Context, item *Item, offset int64) (io.ReadCl
 	if err != nil {
 		return nil, err
 	}
-	sessionKey, err := link.GetSessionKey(nodeKR)
+	sessionKey, err := s.contentKey(ctx, &link, nodeKR)
 	if err != nil {
 		return nil, err
 	}
@@ -320,7 +326,7 @@ func (r *blockReader) Read(p []byte) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		if err := decryptBlockIntoBuffer(r.sessionKey, r.s.defaultAddrKR, r.nodeKR, block.Hash, block.EncSignature, &r.buf, data); err != nil {
+		if err := r.s.decryptBlockIntoBuffer(r.ctx, r.sessionKey, r.nodeKR, block, &r.buf, data); err != nil {
 			return 0, err
 		}
 		if r.skip > 0 {

@@ -81,6 +81,8 @@ type Session struct {
 	userKR  *crypto.KeyRing
 	addrKRs map[string]*crypto.KeyRing
 	addrs   map[string]proton.Address
+	// ownKeys are the public keys of all the account's addresses, for signature checks (see signers.go).
+	ownKeys *crypto.KeyRing
 
 	// Drive state populated by bootstrapDrive (see drive.go). All
 	// later Drive operations read these fields; they're nil only
@@ -88,7 +90,7 @@ type Session struct {
 	mainShare        *proton.Share
 	mainShareKR      *crypto.KeyRing
 	defaultAddrKR    *crypto.KeyRing
-	rootLink         *proton.Link
+	rootLink         *extras.Link
 	signatureAddress string
 	volumeID         string
 
@@ -98,8 +100,11 @@ type Session struct {
 	// requires walking the parent keyring chain. Guarded by cacheMu:
 	// rclone calls the backend from several goroutines at once.
 	cacheMu   sync.Mutex
-	linkCache map[string]proton.Link
+	linkCache map[string]extras.Link
 	krCache   map[string]*crypto.KeyRing
+	// signerCache holds other accounts' public keys by address; unverifiedNames the signers noteUnverifiedName has logged.
+	signerCache     map[string]signerKeys
+	unverifiedNames map[string]struct{}
 	// attrCache holds the decrypted extended attributes of file revisions by revision ID.
 	attrCache map[string]*FileAttrs
 
@@ -109,6 +114,9 @@ type Session struct {
 	// every sync cycle until the user empties their Proton trash.
 	// Dedupe the warning so the log stays readable.
 	warnedGhosts map[string]struct{}
+
+	// hostURL is the API server for the calls through extras; "" for Proton's, tests set their own.
+	hostURL string
 }
 
 // RootLinkID returns the main share's root folder ID. Callers use this
@@ -215,7 +223,7 @@ func Login(ctx context.Context, p LoginParams) (*Session, error) {
 		userKR:        userKR,
 		addrKRs:       addrKRs,
 		addrs:         addrs,
-		linkCache:     make(map[string]proton.Link),
+		linkCache:     make(map[string]extras.Link),
 		krCache:       make(map[string]*crypto.KeyRing),
 		attrCache:     make(map[string]*FileAttrs),
 		warnedGhosts:  make(map[string]struct{}),
@@ -248,7 +256,7 @@ func Resume(ctx context.Context, cred ReusableCredential) (*Session, error) {
 		AccessToken:   cred.AccessToken,
 		RefreshToken:  cred.RefreshToken,
 		SaltedKeyPass: cred.SaltedKeyPass,
-		linkCache:     make(map[string]proton.Link),
+		linkCache:     make(map[string]extras.Link),
 		krCache:       make(map[string]*crypto.KeyRing),
 		attrCache:     make(map[string]*FileAttrs),
 		warnedGhosts:  make(map[string]struct{}),
@@ -357,6 +365,7 @@ func (s *Session) protonextAuth() extras.Auth {
 		UID:         s.UID,
 		AccessToken: s.AccessToken,
 		AppVersion:  AppVersion,
+		HostURL:     s.hostURL,
 		Renew:       s.renewAuth,
 	}
 }
@@ -522,6 +531,7 @@ func (s *Session) Close() {
 		s.mainShareKR = nil
 	}
 	s.defaultAddrKR = nil
+	s.ownKeys = nil
 	s.mainShare = nil
 	s.rootLink = nil
 	s.cacheMu.Lock()
