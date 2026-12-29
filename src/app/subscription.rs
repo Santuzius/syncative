@@ -109,9 +109,18 @@ impl SyncativeApp {
         ])
     }
 
-    /// How often the time shown needs redrawing: each second while the remote page counts down the last hour to the next sync, each minute while it shows hours or only the tray shows the minutes since the last sync, never while nothing shows a time.
+    /// How often the time shown needs redrawing: each second while the remote page counts down the last hour to the next sync, each minute while it shows hours or only the tray shows the minutes since the last sync, never while nothing shows a time. Also each second until a browser sign-in has its link.
     pub(in crate::app) fn tick_interval(&self) -> Option<Duration> {
         let minute = Duration::from_secs(60);
+        // The link of a browser sign-in arrives without a message; the add-remote dialog shows it with the next tick.
+        let awaits_link = self
+            .add_remote_draft
+            .as_ref()
+            .and_then(|draft| draft.oauth.as_ref())
+            .is_some_and(|handle| handle.url().is_none());
+        if awaits_link {
+            return Some(Duration::from_secs(1));
+        }
         let countdown = self
             .window_id
             .and(self.selected)
