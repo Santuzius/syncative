@@ -186,6 +186,10 @@ impl SyncativeApp {
                 }
             }
             add_remote::Msg::Submit => {
+                // Enter in a text field submits as well, also while a sign-in runs.
+                if draft.busy {
+                    return Task::none();
+                }
                 let Some(kind) = draft.provider else {
                     draft.error = Some("Pick a provider first.".to_owned());
                     return Task::none();
