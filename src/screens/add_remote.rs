@@ -1,7 +1,7 @@
 //! Add-remote flow for every provider Syncative supports:
 //!
 //! - Nextcloud, ownCloud — URL, username + password
-//! - Proton Drive — username + password + optional mailbox password and TOTP
+//! - Proton Drive — through the browser, or username + password + optional mailbox password and TOTP
 //! - Local folder (beta) — a folder on this device
 //! - MEGA (beta) — e-mail + password + optional 2FA code
 //! - Filen (beta) — e-mail + password + optional 2FA code
@@ -43,9 +43,11 @@ pub enum Msg {
     ChooseFolder,
     Submit,
     Cancel,
+    /// Switch Proton between signing in through the browser and with the password.
+    ToggleProtonPassword,
     /// Re-open the human-verification page in the browser.
     OpenVerification,
-    /// Open / copy the OAuth link of a running `rclone authorize`.
+    /// Open / copy the link of a running browser sign-in.
     OpenAuthLink,
     CopyAuthLink,
     /// Show this step of the guide through creating a Google client ID.
@@ -208,15 +210,23 @@ pub struct Draft {
     pub busy: bool,
     /// When `Some`, the dialog is a reauthentication flow for an existing remote (not a new one). The name and provider are locked, submit reuses the existing DB row + session path instead of inserting a new one.
     pub reauth: bool,
+    /// Proton: sign in with the password entered here instead of through the browser.
+    pub proton_password: bool,
     /// Pending Proton human-verification challenge (CAPTCHA). Sent along with the next submit once the user has solved it in the browser.
     pub hv: Option<HumanVerification>,
-    /// Running OAuth browser flow (cancel handle + authorization link).
+    /// Running browser sign-in, OAuth's or Proton's (cancel handle + authorization link).
     pub oauth: Option<Arc<AuthorizeHandle>>,
     /// The value the user copied last from the client ID guide; its button says so.
     pub copied: Option<&'static str>,
 }
 
 impl Draft {
+    /// Submit opens the provider's sign-in page in the browser.
+    fn signs_in_through_browser(&self) -> bool {
+        self.provider
+            .is_some_and(|p| p.is_oauth() || (p.is_proton_drive() && !self.proton_password))
+    }
+
     /// Submit is possible: a provider is chosen, nothing is running, and for Google Drive the guide has reached the client ID fields.
     pub fn can_submit(&self) -> bool {
         !self.busy
@@ -398,34 +408,50 @@ pub fn view(draft: &Draft, beta: bool) -> Element<'_, Msg> {
         }
         Some(p) if p.is_proton_drive() => {
             body = body.push(third_party_notice("Proton"));
-            body = body.push(field(
-                "E-mail",
-                input("example@proton.me", &draft.user, Msg::UserChanged),
-            ));
-            body = body.push(field(
-                "Password",
-                input("password", &draft.pass, Msg::PassChanged).secure(true),
-            ));
-            body = body.push(field(
-                "Mailbox password",
-                input(
-                    "only if the account uses two passwords",
-                    &draft.mailbox_pass,
-                    Msg::MailboxPassChanged,
-                )
-                .secure(true),
-            ));
-            body = body.push(field(
-                "2FA code",
-                input(
-                    "only if two-factor authentication is on",
-                    &draft.totp,
-                    Msg::TotpChanged,
-                ),
-            ));
-            body = body.push(hint(
-                "With 2FA enabled, Proton eventually expires the session and Syncative can't renew it on its own (the code is single-use). You'll then be asked to sign in again.",
-            ));
+            let switch = |label| {
+                button(text(label).size(CAPTION))
+                    .padding([5, 12])
+                    .style(theme::button_secondary)
+                    .on_press_maybe((!draft.busy).then_some(Msg::ToggleProtonPassword))
+            };
+            if !draft.proton_password {
+                body = body.push(instruction(if draft.reauth {
+                    "Click Sign in and sign in on Proton's page in your browser. Syncative never sees your password."
+                } else {
+                    "Click Connect and sign in on Proton's page in your browser. Syncative never sees your password."
+                }));
+                body = body.push(switch("Enter the password here instead"));
+            } else {
+                body = body.push(field(
+                    "E-mail",
+                    input("example@proton.me", &draft.user, Msg::UserChanged),
+                ));
+                body = body.push(field(
+                    "Password",
+                    input("password", &draft.pass, Msg::PassChanged).secure(true),
+                ));
+                body = body.push(field(
+                    "Mailbox password",
+                    input(
+                        "only if the account uses two passwords",
+                        &draft.mailbox_pass,
+                        Msg::MailboxPassChanged,
+                    )
+                    .secure(true),
+                ));
+                body = body.push(field(
+                    "2FA code",
+                    input(
+                        "only if two-factor authentication is on",
+                        &draft.totp,
+                        Msg::TotpChanged,
+                    ),
+                ));
+                body = body.push(hint(
+                    "With 2FA enabled, Proton eventually expires the session and Syncative can't renew it on its own (the code is single-use). You'll then be asked to sign in again.",
+                ));
+                body = body.push(switch("Sign in through the browser instead"));
+            }
         }
         Some(p) if p.is_mega() || p.is_filen() => {
             body = body.push(third_party_notice(if p.is_filen() {
@@ -550,7 +576,7 @@ pub fn view(draft: &Draft, beta: bool) -> Element<'_, Msg> {
         Some(_) | None => {}
     }
 
-    if draft.hv.is_some() && !draft.busy {
+    if draft.proton_password && draft.hv.is_some() && !draft.busy {
         body = body.push(
             container(
                 column![
@@ -611,11 +637,10 @@ pub fn view(draft: &Draft, beta: bool) -> Element<'_, Msg> {
         "Save"
     } else if draft.reauth {
         "Sign in"
+    } else if draft.signs_in_through_browser() {
+        "Connect"
     } else {
-        match draft.provider {
-            Some(p) if p.is_oauth() => "Connect",
-            _ => "Add",
-        }
+        "Add"
     };
     let submit = button(text(submit_label).size(TEXT))
         .padding([6, 16])

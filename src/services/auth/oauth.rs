@@ -47,7 +47,19 @@ impl AuthorizeHandle {
         self.cancelled.store(true, Ordering::Release);
     }
 
-    /// The local authorization link, once rclone has made it.
+    pub(super) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    /// Opens the authorization link in the browser and keeps it for [`Self::url`].
+    pub(super) fn open(&self, url: String) {
+        util::open_in_browser(&url);
+        if let Ok(mut slot) = self.url.lock() {
+            *slot = Some(url);
+        }
+    }
+
+    /// The authorization link, once there is one.
     pub fn url(&self) -> Option<String> {
         self.url.lock().ok()?.clone()
     }
@@ -133,17 +145,14 @@ fn run_rclone_authorize(
             .spawn(|| syncative_go::authorize(provider.rclone_type(), client_id, client_secret));
         let mut cancelled = false;
         while !flow.is_finished() {
-            if handle.cancelled.load(Ordering::Acquire) {
+            if handle.is_cancelled() {
                 // Repeated until it lands: rclone may not be listening yet.
                 syncative_go::authorize_cancel();
                 cancelled = true;
             } else if handle.url().is_none()
                 && let Some(url) = syncative_go::authorize_url()
             {
-                util::open_in_browser(&url);
-                if let Ok(mut slot) = handle.url.lock() {
-                    *slot = Some(url);
-                }
+                handle.open(url);
             }
             std::thread::sleep(Duration::from_millis(100));
         }

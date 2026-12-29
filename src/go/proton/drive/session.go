@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"sync"
 
@@ -48,6 +49,8 @@ var (
 	ErrFailedToUnlockUserKeys   = errors.New("failed to unlock user keys with the provided password")
 	ErrSessionNotFound          = errors.New("no active session for the given UID")
 	ErrInvalidSessionFile       = errors.New("session file is missing or malformed")
+	// Shown instead of Proton's message, which asks to update the app (see extras.CodeBanned).
+	ErrPasswordSignInBlocked = errors.New("Proton blocks signing in with the password from here (Code 2028). Updating Syncative doesn't help; sign in through the browser instead")
 )
 
 // Session owns everything we need to make authenticated calls to
@@ -139,9 +142,15 @@ type LoginParams struct {
 // with the same token — the flow Proton Bridge uses.
 const HVErrorPrefix = "HUMAN_VERIFICATION_REQUIRED "
 
-func humanVerificationError(err error) error {
+func loginError(err error) error {
 	var apiErr *proton.APIError
-	if !errors.As(err, &apiErr) || !apiErr.IsHVError() {
+	if !errors.As(err, &apiErr) {
+		return err
+	}
+	if apiErr.Code == extras.CodeBanned && apiErr.Status == http.StatusUnprocessableEntity {
+		return ErrPasswordSignInBlocked
+	}
+	if !apiErr.IsHVError() {
 		return err
 	}
 	details, detailsErr := apiErr.GetHVDetails()
@@ -171,7 +180,7 @@ func Login(ctx context.Context, p LoginParams) (*Session, error) {
 	c, auth, err := m.NewClientWithLoginWithHVToken(ctx, p.Username, []byte(p.Password), hv)
 	if err != nil {
 		m.Close()
-		return nil, humanVerificationError(err)
+		return nil, loginError(err)
 	}
 	if auth.TwoFA.Enabled&proton.HasTOTP != 0 {
 		if p.TwoFA == "" {

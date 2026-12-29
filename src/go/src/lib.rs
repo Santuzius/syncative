@@ -438,6 +438,36 @@ pub mod proton {
         )
     }
 
+    /// A sign-in the user finishes on Proton's account page, at `url`. The rest is for [`poll_browser_sign_in`]; the key opens the account's key password, so none of it belongs in a log.
+    #[derive(Clone, serde::Deserialize, serde::Serialize)]
+    pub struct BrowserSignIn {
+        pub url: String,
+        selector: String,
+        key: String,
+    }
+
+    /// Begin a sign-in through the browser: Proton's own page asks for the password, the 2FA code and a CAPTCHA, and hands over a session.
+    pub fn start_browser_sign_in() -> Result<BrowserSignIn, String> {
+        call_json::<_, BrowserSignIn>(
+            |payload| unsafe { ffi::ProtonDrive_StartBrowserSignIn(payload) },
+            &serde_json::json!({}),
+        )
+    }
+
+    /// Ask once whether the user has finished `sign_in`. `Ok(None)`: not yet. The credential is registered like one from [`login`].
+    pub fn poll_browser_sign_in(
+        sign_in: &BrowserSignIn,
+    ) -> Result<Option<ReusableCredential>, String> {
+        invoke_raw(
+            |payload| unsafe { ffi::ProtonDrive_PollBrowserSignIn(payload) },
+            sign_in,
+        )?
+        .map(|data| {
+            serde_json::from_value(data).map_err(|e| format!("invalid response shape: {e}"))
+        })
+        .transpose()
+    }
+
     /// Log out — revokes the session server-side AND drops local state.
     pub fn logout(uid: &str) -> Result<(), String> {
         invoke_raw(

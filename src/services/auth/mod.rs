@@ -7,7 +7,7 @@
 //! - [`local`] — a folder on this device (rclone's `alias`), beta.
 //! - [`mega`] — MEGA (e-mail + password + optional 2FA code), beta.
 //! - [`oauth`] — Dropbox / Google Drive / OneDrive (rclone's `authorize` flow, run in-process).
-//! - [`proton`] — Proton Drive (username + password + optional 2FA, no browser step; native Go client, no rclone in the path).
+//! - [`proton`] — Proton Drive (through the browser, or username + password + optional 2FA; native Go client, no rclone in the path).
 
 pub mod dav;
 pub mod filen;
@@ -29,9 +29,9 @@ pub use oauth::{
     AUTHORIZE_CANCELLED, AuthorizeHandle, OAuthProvider, add_oauth_remote, reauth_oauth_remote,
 };
 pub use proton::{
-    KEYRING_SESSION_MARKER, add_proton_drive_remote, forget_session as forget_proton_session,
-    login_params as proton_login_params, reauth_proton_drive_remote,
-    remove_stale_tempfiles as remove_stale_proton_tempfiles,
+    KEYRING_SESSION_MARKER, ProtonSignIn, add_proton_drive_remote,
+    forget_session as forget_proton_session, login_params as proton_login_params,
+    reauth_proton_drive_remote, remove_stale_tempfiles as remove_stale_proton_tempfiles,
     resume_session_from_keyring as resume_proton_session,
     store_renewed_sessions as store_renewed_proton_sessions,
 };
