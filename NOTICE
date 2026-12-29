@@ -14,6 +14,8 @@ The full, dated record of modifications made in this fork is preserved
 in the git commit history; this notice exists only to satisfy section
 5(a) of the GNU General Public License version 3.
 
+The code in src/go/, the Go packages and the bridge that connects them to the Rust code (syncative-go crate), was written for this fork and is licensed under the MIT License, see src/go/LICENSE, so it can be reused in other projects. All other parts of Syncative remain under the GPL.
+
 This program incorporates third-party software:
 
   * src/go/proton/api/ is vendored from github.com/ProtonMail/go-proton-api

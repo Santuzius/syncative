@@ -2,7 +2,7 @@
 name = "syncative-go"
 version.workspace = true
 edition = "2024"
-license = "GPL-3.0-or-later"
+license = "MIT"
 description = "Syncative's combined Go archive: rclone librclone RPC + native ProtonDrive (go-proton-api) shims."
 publish = false
 build = "build.rs"
