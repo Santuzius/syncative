@@ -93,6 +93,8 @@ fn main() {
         .allowlist_function("ProtonDrive_UnbindRemote")
         .allowlist_function("ProtonDrive_ResetConnections")
         .allowlist_function("ProtonDrive_Login")
+        .allowlist_function("ProtonDrive_StartBrowserSignIn")
+        .allowlist_function("ProtonDrive_PollBrowserSignIn")
         .allowlist_function("ProtonDrive_Logout")
         .allowlist_function("ProtonDrive_SaveSession")
         .allowlist_function("ProtonDrive_SaveSessionIfRotated")

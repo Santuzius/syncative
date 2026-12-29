@@ -1,8 +1,14 @@
 //! Native ProtonDrive remote provisioning and reauthentication.
 
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use syncative_go::proton::{HumanVerification, LoginParams};
+use syncative_go::proton::{HumanVerification, LoginParams, ReusableCredential};
+
+use super::oauth::{AUTHORIZE_CANCELLED, AuthorizeHandle};
 
 use crate::{
     domain::{
@@ -19,6 +25,56 @@ use crate::{
 /// configured" flag — its actual contents are no longer a path, since
 /// the credential blob lives in the OS keyring under the remote's name.
 pub const KEYRING_SESSION_MARKER: &str = "keyring";
+
+/// How often Syncative asks whether the browser sign-in is finished, and for how long; both as in Proton's own Drive CLI.
+const BROWSER_POLL_INTERVAL: Duration = Duration::from_secs(5);
+const BROWSER_SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+/// How the user signs in to Proton.
+pub enum ProtonSignIn {
+    /// On Proton's account page in the browser; the UI cancels it and shows its link through the handle.
+    Browser(Arc<AuthorizeHandle>),
+    /// With the password entered in Syncative. Proton's abuse protection refuses this for some accounts and networks (doc/providers/proton.md).
+    Password(LoginParams),
+}
+
+impl ProtonSignIn {
+    fn run(&self) -> Result<ReusableCredential, String> {
+        match self {
+            ProtonSignIn::Browser(handle) => sign_in_through_browser(handle),
+            ProtonSignIn::Password(params) => syncative_go::proton::login(params),
+        }
+    }
+}
+
+/// Opens Proton's sign-in page and blocks until the user has signed in there, cancels through `handle`, or time runs out.
+fn sign_in_through_browser(handle: &AuthorizeHandle) -> Result<ReusableCredential, String> {
+    let sign_in = syncative_go::proton::start_browser_sign_in()?;
+    if handle.is_cancelled() {
+        return Err(AUTHORIZE_CANCELLED.to_owned());
+    }
+    handle.open(sign_in.url.clone());
+    let deadline = Instant::now() + BROWSER_SIGN_IN_TIMEOUT;
+    while Instant::now() < deadline {
+        let next_poll = Instant::now() + BROWSER_POLL_INTERVAL;
+        while Instant::now() < next_poll {
+            if handle.is_cancelled() {
+                return Err(AUTHORIZE_CANCELLED.to_owned());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let Some(cred) = syncative_go::proton::poll_browser_sign_in(&sign_in)? else {
+            continue;
+        };
+        // Cancelled while the answer was on its way: nobody would use the session.
+        if handle.is_cancelled() {
+            let _ = syncative_go::proton::logout(&cred.uid);
+            return Err(AUTHORIZE_CANCELLED.to_owned());
+        }
+        return Ok(cred);
+    }
+    Err("The sign-in in the browser wasn't finished within 10 minutes. Try again.".to_owned())
+}
 
 /// Login parameters, carrying a solved human-verification challenge when
 /// the previous attempt was answered with one (see [`HumanVerification`]).
@@ -39,24 +95,23 @@ pub fn login_params(
     }
 }
 
-/// Proton Drive: username + password + optional mailbox password (two-password mode) + optional TOTP. Proton may answer
-/// with a human-verification request (CAPTCHA) instead; the error then
+/// Proton Drive: through the browser, or with username + password + optional mailbox password (two-password mode) + optional TOTP. Proton may answer a
+/// password sign-in with a human-verification request (CAPTCHA); the error then
 /// parses as a [`HumanVerification`], and the caller retries with it
 /// once the user has solved it in the browser.
 ///
-/// Logs in
-/// against Proton's API, persists the reusable credential blob into
+/// Signs in, persists the reusable credential blob into
 /// the OS keyring under `Syncative Keys / proton-session-<name>`,
 /// inserts the remote with `backend = native-proton`, and registers
 /// a [`ProtonClient`] for the session on the router so the sync engine
 /// picks it up immediately.
 pub fn add_proton_drive_remote(
     name: &str,
-    params: &LoginParams,
+    sign_in: &ProtonSignIn,
     repo: &dyn Repository,
     router: &ClientRouter,
 ) -> Result<RemoteId, String> {
-    let cred = syncative_go::proton::login(params)?;
+    let cred = sign_in.run()?;
 
     persist_session_to_keyring(name, &cred.uid)?;
 
@@ -81,13 +136,13 @@ pub fn add_proton_drive_remote(
     Ok(id)
 }
 
-/// Reauthenticate an existing Proton Drive remote whose session blob has expired (2FA refresh exhausted) or gone missing. Logs in with fresh credentials, overwrites the keyring entry, and registers a [`ProtonClient`] with the new session in place of the old one. Leaves the DB row untouched — same name, same sync_dirs, same exclusions — so the user's configuration survives the reauth unchanged.
+/// Reauthenticate an existing Proton Drive remote whose session blob has expired (2FA refresh exhausted) or gone missing. Signs in again, overwrites the keyring entry, and registers a [`ProtonClient`] with the new session in place of the old one. Leaves the DB row untouched — same name, same sync_dirs, same exclusions — so the user's configuration survives the reauth unchanged.
 pub fn reauth_proton_drive_remote(
     name: &str,
-    params: &LoginParams,
+    sign_in: &ProtonSignIn,
     router: &ClientRouter,
 ) -> Result<(), String> {
-    let cred = syncative_go::proton::login(params)?;
+    let cred = sign_in.run()?;
 
     persist_session_to_keyring(name, &cred.uid)?;
 

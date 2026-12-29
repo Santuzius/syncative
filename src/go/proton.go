@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"syncative/go/proton/drive"
+	"syncative/go/proton/extras"
 	"syncative/go/proton/rclonefs"
 	"syncative/go/rclone/changes"
 	"syncative/go/rclone/trash"
@@ -128,6 +129,38 @@ func ProtonDrive_Login(paramsJSON *C.char) (out *C.char) {
 	sess, err := drive.Login(context.Background(), p)
 	if err != nil {
 		return errResult(err)
+	}
+	drive.Register(sess)
+	return okResult(sess.AsCredential())
+}
+
+// ProtonDrive_StartBrowserSignIn begins a sign-in the user finishes on Proton's account page. The result data is an `extras.BrowserSignIn`: the page's `url` to open, and what ProtonDrive_PollBrowserSignIn needs. The input is ignored.
+//
+//export ProtonDrive_StartBrowserSignIn
+func ProtonDrive_StartBrowserSignIn(_ *C.char) (out *C.char) {
+	defer recoverEnvelope(&out)
+	signIn, err := drive.StartBrowserSignIn(context.Background())
+	if err != nil {
+		return errResult(err)
+	}
+	return okResult(signIn)
+}
+
+// ProtonDrive_PollBrowserSignIn asks once whether the user has finished the sign-in given as input, the data of ProtonDrive_StartBrowserSignIn. Success without data means not yet; otherwise the session is registered and the data is its `drive.ReusableCredential`, as from ProtonDrive_Login.
+//
+//export ProtonDrive_PollBrowserSignIn
+func ProtonDrive_PollBrowserSignIn(paramsJSON *C.char) (out *C.char) {
+	defer recoverEnvelope(&out)
+	var signIn extras.BrowserSignIn
+	if err := json.Unmarshal([]byte(C.GoString(paramsJSON)), &signIn); err != nil {
+		return errResult(err)
+	}
+	sess, err := drive.PollBrowserSignIn(context.Background(), signIn)
+	if err != nil {
+		return errResult(err)
+	}
+	if sess == nil {
+		return okResult(nil)
 	}
 	drive.Register(sess)
 	return okResult(sess.AsCredential())

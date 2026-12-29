@@ -147,6 +147,11 @@ impl SyncativeApp {
                     Task::done(Message::AddRemote(add_remote::Msg::FolderChanged(folder)))
                 });
             }
+            add_remote::Msg::ToggleProtonPassword => {
+                draft.proton_password = !draft.proton_password;
+                draft.hv = None;
+                draft.error = None;
+            }
             add_remote::Msg::OpenVerification => {
                 if let Some(hv) = &draft.hv {
                     open_in_browser(&hv.url());
@@ -305,25 +310,31 @@ impl SyncativeApp {
                         })
                     }
                 } else if kind.is_proton_drive() {
-                    if draft.user.trim().is_empty() {
-                        draft.error = Some("Username is required.".to_owned());
-                        return Task::none();
-                    }
-                    let params = auth::proton_login_params(
-                        &draft.user,
-                        &draft.pass,
-                        &draft.mailbox_pass,
-                        &draft.totp,
-                        draft.hv.as_ref(),
-                    );
+                    let sign_in = if draft.proton_password {
+                        if draft.user.trim().is_empty() {
+                            draft.error = Some("Username is required.".to_owned());
+                            return Task::none();
+                        }
+                        auth::ProtonSignIn::Password(auth::proton_login_params(
+                            &draft.user,
+                            &draft.pass,
+                            &draft.mailbox_pass,
+                            &draft.totp,
+                            draft.hv.as_ref(),
+                        ))
+                    } else {
+                        let handle = std::sync::Arc::new(auth::AuthorizeHandle::default());
+                        draft.oauth = Some(handle.clone());
+                        auth::ProtonSignIn::Browser(handle)
+                    };
                     if draft.reauth {
                         Box::new(move || {
-                            auth::reauth_proton_drive_remote(&name, &params, &rclone)?;
+                            auth::reauth_proton_drive_remote(&name, &sign_in, &rclone)?;
                             found()
                         })
                     } else {
                         Box::new(move || {
-                            auth::add_proton_drive_remote(&name, &params, &*repo, &rclone)
+                            auth::add_proton_drive_remote(&name, &sign_in, &*repo, &rclone)
                         })
                     }
                 } else if let Some(provider) = kind.oauth_provider() {

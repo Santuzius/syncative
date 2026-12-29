@@ -15,6 +15,7 @@ For users, see the [README](../README.md) and the [privacy policy](../PRIVACY.md
   - [Making a release](packaging/release.md): APK, AppImage, Nix, the Android forks, AppImageHub
   - [Snap](packaging/snap.md)
 - **Providers**
+  - [Proton Drive](providers/proton.md): app version, sign-in through the browser and with the password, refused sign-ins
   - [MEGA](providers/mega.md): research notes, plan and progress of the beta provider
   - [ownCloud, Filen, Koofr, Jottacloud](providers/new-providers.md): research notes and plan for four beta providers
   - [Sign-in through rclone's apps and Google client IDs](providers/rclone-apps.md): Dropbox and OneDrive on rclone's apps, why Google Drive needs the user's own client ID, the guide that creates it
