@@ -1,6 +1,6 @@
 // Package rclonefs makes Syncative's Proton Drive client (syncative/go/proton/drive) an rclone backend, type "native-proton", so the sync and rclone's VFS reach Proton through the same calls as Google Drive or Dropbox.
 //
-// The backend holds no credentials: the session is signed in and resumed by Syncative (src/services/auth/proton.rs), which binds it to the remote's name with drive.BindRemote. Every call looks the session up anew, so a new sign-in takes effect without recreating the backend.
+// The remote's session is the config option "session", like the token of rclone's OAuth backends: the backend resumes it on first use and writes renewed tokens back (sessions.go). Every call looks the session up anew, so a new sign-in takes effect without recreating the backend.
 //
 // Paths become link IDs through rclone's directory cache for folders, and by listing the folder for files. The volume's event log answers Syncative's change query (src/go/rclone/changes/changes.go) by link ID, so the sync places each change by the IDs it recorded.
 package rclonefs
@@ -40,6 +40,10 @@ func init() {
 		// rclone's documentation data covers only its own backends.
 		Overview: new(overview.BackendConfig),
 		Options: []fs.Option{{
+			Name:      SessionOption,
+			Help:      "The session of the sign-in, a JSON blob (ProtonDrive_Login and ProtonDrive_PollBrowserSignIn return it).",
+			Sensitive: true,
+		}, {
 			Name:     config.ConfigEncoding,
 			Help:     config.ConfigEncodingHelp,
 			Advanced: true,
@@ -204,7 +208,7 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 	if err := configstruct.Set(m, opt); err != nil {
 		return nil, err
 	}
-	sess, err := drive.ForRemote(name)
+	sess, err := ForRemote(name)
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +246,7 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 
 // session is the remote's session as it is now.
 func (f *Fs) session() (*drive.Session, error) {
-	return drive.ForRemote(f.name)
+	return ForRemote(f.name)
 }
 
 // Name of the remote (as passed into NewFs).

@@ -216,7 +216,7 @@ impl SyncativeApp {
         } else {
             format!("{parent_path}/{name}")
         };
-        let (router, cancel, generation) = (
+        let (client, cancel, generation) = (
             self.rclone.clone(),
             picker.cancel.clone(),
             picker.generation,
@@ -224,9 +224,9 @@ impl SyncativeApp {
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    router.mkdir(&remote, &path, &cancel)?;
+                    client.mkdir(&remote, &path, &cancel)?;
                     Ok(remote_folders(
-                        router.as_ref(),
+                        client.as_ref(),
                         &remote,
                         &parent_path,
                         &cancel,
@@ -309,9 +309,9 @@ impl SyncativeApp {
         let generation = picker.generation;
         let listing: Box<dyn FnOnce() -> Result<Vec<Entry>, String> + Send> = match &picker.source {
             Source::Remote(remote) => {
-                let (router, remote, cancel) =
+                let (client, remote, cancel) =
                     (self.rclone.clone(), remote.clone(), picker.cancel.clone());
-                Box::new(move || remote_folders(router.as_ref(), &remote, &path, &cancel))
+                Box::new(move || remote_folders(client.as_ref(), &remote, &path, &cancel))
             }
             Source::Local => Box::new(move || local_folders(Path::new(&path))),
         };

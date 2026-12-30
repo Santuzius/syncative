@@ -1,7 +1,7 @@
 //! Engine tests: scheduling, queueing, cancelling, sign-in problems, conflicts and the folder logs, with real passes against the fake repository and backend.
 
 use std::{
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -31,6 +31,8 @@ struct Rig {
     repo: Arc<FakeRepo>,
     backend: Arc<FakeBackend>,
     logs: Logs,
+    /// The remotes a sign-in notification named.
+    notified: Arc<Mutex<Vec<String>>>,
     _dirs: Vec<TempDir>,
 }
 
@@ -53,6 +55,9 @@ async fn rig() -> Rig {
         logs.clone(),
         tx,
     );
+    let notified = Arc::new(Mutex::new(Vec::new()));
+    let names = notified.clone();
+    core.notify_sign_in = Box::new(move |name| names.lock().unwrap().push(name.to_owned()));
     core.reload().await;
     Rig {
         core,
@@ -60,6 +65,7 @@ async fn rig() -> Rig {
         repo,
         backend,
         logs,
+        notified,
         _dirs: dirs,
     }
 }
@@ -419,13 +425,17 @@ async fn auth_failure_holds_the_remote_until_signed_in() {
     rig.set_enabled(R2, false);
     rig.send(Command::Reload).await;
     let msg = "couldn't fetch token: invalid_grant: maybe token expired? - try refreshing with \"rclone config reconnect gdrive:\"";
-    rig.event(SyncEvent::SyncDirError {
-        remote_id: R1,
-        sync_dir_id: D1,
-        error: SyncError::General("a".into(), msg.into()),
-    })
-    .await;
+    for _ in 0..2 {
+        rig.event(SyncEvent::SyncDirError {
+            remote_id: R1,
+            sync_dir_id: D1,
+            error: SyncError::General("a".into(), msg.into()),
+        })
+        .await;
+    }
     assert!(rig.snap().state.needs_reauth(R1));
+    // One notification, however many calls fail.
+    assert_eq!(*rig.notified.lock().unwrap(), ["One"]);
     assert_eq!(
         rig.snap().problems.get(&D1).map(String::as_str),
         Some(format!("⚠ a: {msg}").as_str())

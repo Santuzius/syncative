@@ -17,6 +17,15 @@ The default. Proton's own Drive CLI signs in the same way, and its code has a cl
 
 A session that can't be used, or that arrives after the user cancelled, is signed out again, so it doesn't stay in the account's list of sessions.
 
+## The saved session
+
+A session is `uid`, `access_token`, `refresh_token` and `salted_key_pass`. It is kept as JSON in the option `session` of the remote's section in the rclone config, like the `token` of rclone's OAuth backends, so on the Rust side Proton is a remote like the others.
+
+- **Resuming:** the backend resumes it on first use (`src/go/proton/rclonefs/sessions.go`) and tries again at most every 30 s while that fails. All backends of a remote, one per folder and network drive, share the one session: a refresh token works only once, so a second session on the same credential would sign the first one out.
+- **Renewed tokens** go into the config at once. Rclone writes its config file then, and `SyncativeNextConfigSave` wakes a thread in Rust (`watch_config` in `src/infrastructure/rclone/client.rs`) that copies the file to the keyring, for every provider.
+- **Signing in again** (`src/services/auth/proton.rs`) puts the new session into the config, unmounts the remote's network drives, which still use the backend made for the old one, and only then ends the old session at Proton. Removing the remote ends its session too.
+- **Versions up to 0.31.0** kept one keyring entry per remote, `proton-session-<name>`. `src/infrastructure/persistence/migrations/proton_session_to_config.rs` moves them at the first start. There is no way back: an older version can't use a moved session, and the remote has to be added again there.
+
 ## Sign-in with the password
 
 Behind *Enter the password here instead*. Proton may refuse it although the password is right:

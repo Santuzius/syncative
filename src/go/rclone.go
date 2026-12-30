@@ -15,10 +15,14 @@ import (
 	"os"
 	"unsafe"
 
+	// Also registers Proton Drive's backend, Syncative's own client.
+	"syncative/go/proton/rclonefs"
 	"syncative/go/rclone"
 	"syncative/go/rclone/changes"
 	"syncative/go/rclone/dav"
+	"syncative/go/rclone/trash"
 
+	"github.com/rclone/rclone/fs/cache"
 	"github.com/rclone/rclone/librclone/librclone"
 
 	// Only the rclone backends Syncative can talk to: drive for Google Drive, dropbox, filen, jottacloud, koofr and mega (beta, patched in Syncative's fork), onedrive, webdav for Nextcloud and ownCloud, local for the folders on this computer, and alias for the Local folder remotes, which name a folder on this computer (beta). Every other backend (S3, Azure, …) only cost build time and binary size. Rclone's protondrive backend stays out in any case: it links henrybear327/go-proton-api, which collides with the ProtonMail/go-proton-api our own Drive layer (src/go/proton/drive/) uses.
@@ -32,9 +36,6 @@ import (
 	_ "github.com/rclone/rclone/backend/mega"
 	_ "github.com/rclone/rclone/backend/onedrive"
 	_ "github.com/rclone/rclone/backend/webdav"
-
-	// Proton Drive through Syncative's own client, see src/go/proton/rclonefs.
-	_ "syncative/go/proton/rclonefs"
 
 	_ "github.com/rclone/rclone/fs/operations"
 	_ "github.com/rclone/rclone/fs/sync"
@@ -51,6 +52,7 @@ func RcloneInitialize() {
 		_ = os.Setenv("RCLONE_DROPBOX_BATCH_MODE", "off")
 	}
 	librclone.Initialize()
+	watchConfigSaves()
 }
 
 //export RcloneFinalize
@@ -121,12 +123,16 @@ func RcloneFolderTags(remote *C.char, path *C.char, depth C.int, cancelled *C.uc
 	return C.CString(string(body))
 }
 
-// RcloneForgetRemote drops the backend kept for `remote`'s change log; see changes.Forget.
+// RcloneForgetRemote drops everything kept for `remote` after its config was replaced or deleted, so the next call makes its backend anew: rclone's cached backends, the network drive wrappers holding them, the change log's and Proton's session.
 //
 //export RcloneForgetRemote
 func RcloneForgetRemote(remote *C.char) {
 	defer recoverLogged()
-	changes.Forget(C.GoString(remote))
+	name := C.GoString(remote)
+	rclonefs.Forget(name)
+	changes.Forget(name)
+	cache.ClearConfig(name)
+	trash.ForgetBackends(name)
 }
 
 //export RcloneFreeString

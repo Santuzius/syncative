@@ -20,21 +20,16 @@ use serde_json::json;
 
 use crate::{
     app::run as iced_run,
-    domain::{
-        ports::{BackendClient, Repository},
-        remote::Backend,
-    },
+    domain::ports::{BackendClient, Repository},
     infrastructure::{
-        client_router::ClientRouter,
         persistence::{
             self,
             migrations::{
                 Migrator, MigratorTrait, celeste_to_syncative, legacy_config_dir,
-                proton_listings_file,
+                proton_listings_file, proton_session_to_config,
             },
             repository::SeaOrmRepository,
         },
-        proton::client::ProtonClient,
         rclone::LibrcloneClient,
         secrets, stderr_capture,
     },
@@ -51,7 +46,7 @@ fn android_main(app: iced_android::AndroidApp) {
 /// What the GUI and the engine share, set up once per process by [`services`].
 struct Services {
     repo: Arc<dyn Repository>,
-    router: Arc<ClientRouter>,
+    client: Arc<dyn BackendClient>,
     engine: engine::Handle,
 }
 
@@ -91,7 +86,7 @@ pub fn start_saving(show: bool, files: Vec<std::path::PathBuf>) {
     }
     iced_run(
         services.repo.clone(),
-        services.router.clone(),
+        services.client.clone(),
         services.engine.clone(),
         show || saving,
     )
@@ -157,7 +152,7 @@ fn set_up() -> Option<Services> {
             data_dir.join("rclone.conf")
         }
     };
-    hydrate_rclone_config(&rclone_config);
+    let config_from_keyring = hydrate_rclone_config(&rclone_config);
 
     syncative_go::initialize();
     // Prove the combined Go archive loaded — cheap (no network).
@@ -215,14 +210,13 @@ fn set_up() -> Option<Services> {
 
     util::await_future(Migrator::up(&db, None)).expect("failed to run database migrations");
 
+    let client = LibrcloneClient::new(rclone_config);
+    // Without the keyring's config, a section added now would replace it there, with every other remote's sign-in.
+    if config_from_keyring {
+        util::await_future(proton_session_to_config::run(&db, &client));
+    }
+    let client: Arc<dyn BackendClient> = Arc::new(client);
     let repo: Arc<dyn Repository> = Arc::new(SeaOrmRepository::new(db));
-
-    // Per-remote client router. syncative_go's librclone surface is the default — Syncative's
-    // existing rclone-backed remotes keep working unchanged. Each
-    // native-backend remote resumes its saved session up front so
-    // the UID is registered before the first sync tick fires.
-    let default_client: Arc<dyn BackendClient> = Arc::new(LibrcloneClient::new(rclone_config));
-    let router = Arc::new(ClientRouter::new(default_client));
     #[cfg(not(target_os = "android"))]
     infrastructure::network_monitor::start(infrastructure::network_monitor::Report {
         online: services::network::set_online,
@@ -230,12 +224,11 @@ fn set_up() -> Option<Services> {
     });
     #[cfg(not(target_os = "android"))]
     infrastructure::sleep_monitor::start(services::network::set_asleep);
-    resume_native_sessions(&*repo, &router);
-    let engine = engine::start(repo.clone(), router.clone(), stderr).clone();
+    let engine = engine::start(repo.clone(), client.clone(), stderr).clone();
     services::preferences::power::apply();
     Some(Services {
         repo,
-        router,
+        client,
         engine,
     })
 }
@@ -280,16 +273,19 @@ fn fold_stale_rclone_into_keyring(data_dir: &std::path::Path) {
 /// Make sure the runtime `rclone.conf` matches what's in the keyring.
 /// Treats the keyring as the source of truth: if it has an entry, the
 /// on-disk file is overwritten; if not, an empty stub is created so
-/// librclone has something to open.
-fn hydrate_rclone_config(rclone_config: &std::path::Path) {
-    match secrets::load(secrets::RCLONE_ACCOUNT) {
+/// librclone has something to open. False when the file isn't the
+/// keyring's.
+fn hydrate_rclone_config(rclone_config: &std::path::Path) -> bool {
+    match load_secret(secrets::RCLONE_ACCOUNT) {
         Ok(Some(body)) => {
             if let Err(err) = std::fs::write(rclone_config, body) {
                 eprintln!(
                     "syncative: couldn't write rclone config to {}: {err}",
                     rclone_config.display(),
                 );
+                return false;
             }
+            true
         }
         Ok(None) => {
             // No keyring entry yet. If a stub file is missing, create
@@ -297,21 +293,36 @@ fn hydrate_rclone_config(rclone_config: &std::path::Path) {
             if !rclone_config.exists() {
                 let _ = std::fs::File::create(rclone_config);
             }
+            true
         }
-        Err(err) => eprintln!("syncative: keyring read of rclone config failed: {err}"),
+        Err(err) => {
+            eprintln!("syncative: keyring read of rclone config failed: {err}");
+            false
+        }
     }
+}
+
+/// [`secrets::load`], tried again when the keyring fails for a moment (e.g. a Secret Service "Crypto error: Unpad Error"): every remote's sign-in depends on it.
+fn load_secret(account: &str) -> Result<Option<String>, String> {
+    for _ in 0..2 {
+        if let Ok(found) = secrets::load(account) {
+            return Ok(found);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    secrets::load(account)
 }
 
 /// Have rclone encrypt its config file with its own config encryption, under a password kept among Syncative's credentials, so the tokens never lie in the file in plain text (on Android `XDG_RUNTIME_DIR` is ordinary app storage, not a RAM disk). A config still in plain text from an older version is rewritten encrypted once, and the keyring gets the encrypted text. Without a working keyring the file stays in plain text as before: a password that cannot be kept would make the config unreadable after the next start.
 fn encrypt_rclone_config(rclone_config: &std::path::Path) {
     const ENCRYPTED_MARK: &str = "RCLONE_ENCRYPT_V0:";
     let body = std::fs::read_to_string(rclone_config).unwrap_or_default();
-    let password = match secrets::load(secrets::RCLONE_PASSWORD_ACCOUNT) {
+    let password = match load_secret(secrets::RCLONE_PASSWORD_ACCOUNT) {
         Ok(Some(password)) => password,
         Ok(None) => {
             if body.contains(ENCRYPTED_MARK) {
                 eprintln!(
-                    "syncative: the rclone config is encrypted, but its password is gone; remotes signed in through rclone (Google Drive) need to be signed in again"
+                    "syncative: the rclone config is encrypted, but its password is gone; the remotes need to be signed in again"
                 );
             }
             let password = match random_password() {
@@ -365,59 +376,6 @@ fn random_password() -> std::io::Result<String> {
     let mut bytes = [0u8; 32];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
-}
-
-/// Register a [`ProtonClient`] on the router for every Proton remote, resuming its saved session. A remote whose session needs a new sign-in also gets a notification.
-fn resume_native_sessions(repo: &dyn Repository, router: &ClientRouter) {
-    crate::services::auth::remove_stale_proton_tempfiles();
-    crate::services::auth::store_renewed_proton_sessions();
-    let remotes = util::await_future(repo.list_remotes()).unwrap_or_default();
-    for remote in remotes {
-        if remote.backend != Backend::NativeProton {
-            continue;
-        }
-        let client = ProtonClient::resume(&remote.name, remote.session_path.is_some());
-        if client.needs_reauth(&remote.name) {
-            notify_reauth_needed(&remote.name);
-        }
-        router.register(remote.name.clone(), Arc::new(client));
-    }
-}
-
-/// Best-effort OS notification when a native-proton remote can't resume
-/// its session at startup. Silently swallows errors — the remote page
-/// banner + button are the authoritative recovery surface; the toast
-/// is just there to nudge users who've minimised Syncative to the tray.
-///
-/// Sent from a detached thread: at autostart the notification daemon
-/// may not be up yet, and a blocking D-Bus activation would otherwise
-/// hold up the whole UI start for the call's timeout.
-fn notify_reauth_needed(remote_name: &str) {
-    let remote_name = remote_name.to_owned();
-    std::thread::spawn(move || show_reauth_notification(&remote_name));
-}
-
-#[cfg(target_os = "android")]
-fn show_reauth_notification(remote_name: &str) {
-    infrastructure::android::notify(
-        "Sign-in needed",
-        &format!("Syncing '{remote_name}' is on hold. Open Syncative and tap Sign in again."),
-    );
-}
-
-#[cfg(not(target_os = "android"))]
-fn show_reauth_notification(remote_name: &str) {
-    let mut notification = notify_rust::Notification::new();
-    notification
-        .summary("Syncative: sign-in needed")
-        .body(&format!(
-            "Syncing '{remote_name}' is on hold. Open Syncative and click Sign in again.",
-        ))
-        .appname("Syncative");
-    if let Some(icon) = branding::icon_file_path() {
-        notification.icon(icon);
-    }
-    let _ = notification.show();
 }
 
 #[cfg(target_os = "android")]

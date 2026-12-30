@@ -3,10 +3,7 @@
 use iced::Task;
 
 use crate::{
-    domain::{
-        ports::BackendClient,
-        remote::{ProviderKind, Remote, RemoteId},
-    },
+    domain::remote::{ProviderKind, Remote, RemoteId},
     engine::Command,
     screens::{add_remote, remote_page},
     services::auth,
@@ -329,12 +326,12 @@ impl SyncativeApp {
                     };
                     if draft.reauth {
                         Box::new(move || {
-                            auth::reauth_proton_drive_remote(&name, &sign_in, &rclone)?;
+                            auth::reauth_proton_drive_remote(&name, &sign_in, &*rclone)?;
                             found()
                         })
                     } else {
                         Box::new(move || {
-                            auth::add_proton_drive_remote(&name, &sign_in, &*repo, &rclone)
+                            auth::add_proton_drive_remote(&name, &sign_in, &*repo, &*rclone)
                         })
                     }
                 } else if let Some(provider) = kind.oauth_provider() {
@@ -509,7 +506,7 @@ impl SyncativeApp {
         Task::none()
     }
 
-    /// Handle [`remote_page::Msg::DeleteRemote`] — drop in-memory state, unregister from the router, kick off the DB cascade and rclone-side delete, then let the engine forget the remote (which stops a running pass) and reload the list.
+    /// Handle [`remote_page::Msg::DeleteRemote`] — drop in-memory state, kick off the DB cascade and rclone-side delete, then let the engine forget the remote (which stops a running pass) and reload the list.
     pub(in crate::app) fn handle_delete_remote(
         &mut self,
         id: RemoteId,
@@ -526,8 +523,6 @@ impl SyncativeApp {
         self.sync_dirs.remove(&id);
         self.sync_dir_drafts.remove(&id);
         self.remotes.retain(|r| r.id != id);
-        // Drop any native-proton override so the router stops routing its (now-gone) name to a stale session.
-        self.rclone.unregister(&name);
         let repo_blocking = self.repo.clone();
         let repo_after = self.repo.clone();
         let rclone = self.rclone.clone();

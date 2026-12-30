@@ -4,7 +4,7 @@ use sea_orm::{ActiveValue, ColumnTrait, DatabaseConnection, EntityTrait, ModelTr
 
 use crate::domain::{
     ports::{BoxFuture, RepositoryError},
-    remote::{Backend, Remote, RemoteId, SyncPolicy},
+    remote::{Remote, RemoteId, SyncPolicy},
 };
 
 use super::super::models::{
@@ -56,26 +56,6 @@ pub(super) fn insert_remote(
     Box::pin(async move {
         let active = RemotesActiveModel {
             name: ActiveValue::Set(name),
-            ..Default::default()
-        };
-        let res = RemotesEntity::insert(active)
-            .exec(db)
-            .await
-            .map_err(map_err)?;
-        Ok(RemoteId(res.last_insert_id))
-    })
-}
-
-pub(super) fn insert_native_proton_remote(
-    db: &DatabaseConnection,
-    name: String,
-    session_path: String,
-) -> BoxFuture<'_, Result<RemoteId, RepositoryError>> {
-    Box::pin(async move {
-        let active = RemotesActiveModel {
-            name: ActiveValue::Set(name),
-            backend: ActiveValue::Set(Backend::NativeProton.as_db_str().to_owned()),
-            session_path: ActiveValue::Set(Some(session_path)),
             ..Default::default()
         };
         let res = RemotesEntity::insert(active)

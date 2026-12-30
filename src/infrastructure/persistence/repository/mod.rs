@@ -7,7 +7,7 @@ use sea_orm::DatabaseConnection;
 
 use crate::domain::{
     ports::{BoxFuture, Repository, RepositoryError},
-    remote::{Backend, Interval, Remote, RemoteId, SyncPolicy},
+    remote::{Interval, Remote, RemoteId, SyncPolicy},
     sync::{
         ModeChange, NestedFilter, RemoteCursor, RemoteMeta, SyncDir, SyncDirExclusion,
         SyncDirExclusionId, SyncDirId, SyncItem, SyncItemId, SyncMode,
@@ -44,8 +44,6 @@ fn map_remote(m: RemotesModel) -> Remote {
         },
         // Enriched in the app layer via BackendClient::remote_type.
         provider_kind: None,
-        backend: Backend::from_db_str(&m.backend),
-        session_path: m.session_path,
     }
 }
 
@@ -107,14 +105,6 @@ impl Repository for SeaOrmRepository {
 
     fn insert_remote(&self, name: String) -> BoxFuture<'_, Result<RemoteId, RepositoryError>> {
         remotes::insert_remote(&self.db, name)
-    }
-
-    fn insert_native_proton_remote(
-        &self,
-        name: String,
-        session_path: String,
-    ) -> BoxFuture<'_, Result<RemoteId, RepositoryError>> {
-        remotes::insert_native_proton_remote(&self.db, name, session_path)
     }
 
     fn cascade_delete_remote(&self, id: RemoteId) -> BoxFuture<'_, Result<(), RepositoryError>> {

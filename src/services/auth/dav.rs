@@ -166,18 +166,6 @@ mod tests {
             let id = RemoteId(*next);
             Box::pin(async move { Ok(id) })
         }
-        fn insert_native_proton_remote(
-            &self,
-            name: String,
-            _session_path: String,
-        ) -> BoxFuture<'_, Result<RemoteId, RepositoryError>> {
-            let mut inserted = self.inserted.lock().unwrap();
-            inserted.push(name);
-            let mut next = self.next_id.lock().unwrap();
-            *next += 1;
-            let id = RemoteId(*next);
-            Box::pin(async move { Ok(id) })
-        }
         fn cascade_delete_remote(
             &self,
             _id: RemoteId,

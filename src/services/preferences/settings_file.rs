@@ -8,10 +8,10 @@ use serde_json::{Map, Value, json};
 use crate::{
     domain::{
         ports::{BackendClient, Repository},
-        remote::{Backend, Interval, SyncPolicy},
+        remote::{Interval, SyncPolicy},
         sync::{ModeChange, NestedFilter, SyncDir, SyncMode},
     },
-    infrastructure::{autostart, client_router::ClientRouter, proton::client::ProtonClient},
+    infrastructure::autostart,
     services::preferences::{appearance::Appearance, power},
     util,
 };
@@ -26,9 +26,6 @@ const VERSION: u32 = 1;
 /// rclone parameters worth keeping per backend type: where the remote is, never how to get in.
 const KEPT_PARAMETERS: &[(&str, &[&str])] = &[("webdav", &["url", "vendor", "user"])];
 
-/// The rclone type the file uses for Syncative's own Proton client.
-const NATIVE_PROTON: &str = crate::domain::remote::ProviderKind::ProtonDrive.rclone_type();
-
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -40,7 +37,7 @@ struct File {
 #[derive(Serialize, Deserialize)]
 struct RemoteEntry {
     name: String,
-    /// rclone backend type, or [`NATIVE_PROTON`].
+    /// rclone backend type.
     r#type: String,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     parameters: Map<String, Value>,
@@ -134,25 +131,20 @@ fn remote_entries(
     let remotes = util::await_future(repo.list_remotes()).map_err(|e| e.to_string())?;
     let mut entries = Vec::new();
     for remote in remotes {
-        let (r#type, parameters) = if remote.backend == Backend::NativeProton {
-            (NATIVE_PROTON.to_owned(), Map::new())
-        } else {
-            let config = client.config(&remote.name).unwrap_or_default();
-            let r#type = config
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            let kept = KEPT_PARAMETERS
-                .iter()
-                .find(|(t, _)| *t == r#type)
-                .map_or(&[][..], |(_, keys)| *keys);
-            let parameters = config
-                .into_iter()
-                .filter(|(key, _)| kept.contains(&key.as_str()))
-                .collect();
-            (r#type, parameters)
-        };
+        let config = client.config(&remote.name).unwrap_or_default();
+        let r#type = config
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let kept = KEPT_PARAMETERS
+            .iter()
+            .find(|(t, _)| *t == r#type)
+            .map_or(&[][..], |(_, keys)| *keys);
+        let parameters = config
+            .into_iter()
+            .filter(|(key, _)| kept.contains(&key.as_str()))
+            .collect();
         let mut folders = Vec::new();
         let dirs = util::await_future(repo.list_sync_dirs(remote.id)).map_err(|e| e.to_string())?;
         for dir in &dirs {
@@ -202,7 +194,7 @@ fn remote_entries(
 pub fn import(
     text: &str,
     repo: &dyn Repository,
-    router: &ClientRouter,
+    client: &dyn BackendClient,
 ) -> Result<Imported, String> {
     let file: File =
         serde_json::from_str(text).map_err(|e| format!("Not a Syncative settings file: {e}"))?;
@@ -222,32 +214,13 @@ pub fn import(
             imported.skipped.push(entry.name);
             continue;
         }
-        let id = if entry.r#type == NATIVE_PROTON {
-            // Without a session in the keyring the remote waits for signing in, also after a restart.
-            let id = util::await_future(repo.insert_native_proton_remote(
-                entry.name.clone(),
-                crate::services::auth::KEYRING_SESSION_MARKER.to_owned(),
-            ))
+        // Only the type and where the remote is; without a token, password or session it waits for signing in (see the rclone client's `needs_reauth`).
+        let mut parameters = entry.parameters;
+        parameters.insert("config_refresh_token".to_owned(), json!(false));
+        let payload = json!({ "name": entry.name, "type": entry.r#type, "parameters": parameters, "opt": { "nonInteractive": true, "obscure": true } });
+        client.create_config(payload.to_string())?;
+        let id = util::await_future(repo.insert_remote(entry.name.clone()))
             .map_err(|e| e.to_string())?;
-            router.register(
-                entry.name.clone(),
-                std::sync::Arc::new(ProtonClient::needs_sign_in(
-                    &entry.name,
-                    format!(
-                        "'{}' was imported without its sign-in. Sign in again to start syncing.",
-                        entry.name
-                    ),
-                )),
-            );
-            id
-        } else {
-            // Only the type and where the remote is; without a token or password it waits for signing in (see the rclone client's `needs_reauth`).
-            let mut parameters = entry.parameters;
-            parameters.insert("config_refresh_token".to_owned(), json!(false));
-            let payload = json!({ "name": entry.name, "type": entry.r#type, "parameters": parameters, "opt": { "nonInteractive": true, "obscure": true } });
-            router.create_config(payload.to_string())?;
-            util::await_future(repo.insert_remote(entry.name.clone())).map_err(|e| e.to_string())?
-        };
         let policy = SyncPolicy {
             interval: Interval::from_seconds(entry.interval_seconds),
             enabled: entry.enabled,
@@ -432,16 +405,14 @@ mod tests {
 
     #[test]
     fn foreign_files_are_refused() {
-        let router = ClientRouter::new(std::sync::Arc::new(
-            crate::test_support::FakeBackend::default(),
-        ));
+        let client = crate::test_support::FakeBackend::default();
         let repo = crate::test_support::FakeRepo::default();
-        assert!(import("{}", &repo, &router).is_err());
+        assert!(import("{}", &repo, &client).is_err());
         assert!(
             import(
                 r#"{"format":"other","version":1,"remotes":[],"preferences":{}}"#,
                 &repo,
-                &router
+                &client
             )
             .is_err()
         );
@@ -449,7 +420,7 @@ mod tests {
             import(
                 r#"{"format":"syncative-settings","version":99,"remotes":[],"preferences":{}}"#,
                 &repo,
-                &router
+                &client
             )
             .unwrap_err()
             .contains("newer")
@@ -462,16 +433,14 @@ mod tests {
         let db = util::await_future(sea_orm::Database::connect("sqlite::memory:")).unwrap();
         util::await_future(Migrator::up(&db, None)).unwrap();
         let repo = crate::infrastructure::persistence::repository::SeaOrmRepository::new(db);
-        let router = ClientRouter::new(std::sync::Arc::new(
-            crate::test_support::FakeBackend::default(),
-        ));
+        let client = crate::test_support::FakeBackend::default();
         let file = r#"{"format":"syncative-settings","version":1,"preferences":{},"remotes":[{"name":"P","type":"native-proton","interval_seconds":300,"enabled":true,
             "folders":[{"local_path":"/sdcard/Pictures","remote_path":"Pictures","hidden":["Private","../outside"]},{"local_path":"/sdcard/Music","remote_path":"Music"}]}]}"#;
 
-        let imported = import(file, &repo, &router).unwrap();
+        let imported = import(file, &repo, &client).unwrap();
         assert_eq!((imported.remotes, imported.folders), (1, 2));
         // The remote part only: the preferences would read this machine's real settings.
-        let remotes = remote_entries(&repo, &router).unwrap();
+        let remotes = remote_entries(&repo, &client).unwrap();
         let folders = &remotes[0].folders;
         let hidden_of = |local: &str| {
             folders
@@ -491,14 +460,12 @@ mod tests {
         let db = util::await_future(sea_orm::Database::connect("sqlite::memory:")).unwrap();
         util::await_future(Migrator::up(&db, None)).unwrap();
         let repo = crate::infrastructure::persistence::repository::SeaOrmRepository::new(db);
-        let router = ClientRouter::new(std::sync::Arc::new(
-            crate::test_support::FakeBackend::default(),
-        ));
+        let client = crate::test_support::FakeBackend::default();
         let file = r#"{"format":"syncative-settings","version":1,"preferences":{},"remotes":[{"name":"P","type":"native-proton","interval_seconds":300,"enabled":true,
             "folders":[{"local_path":"/sdcard/DCIM","remote_path":"DCIM","mode":"upload","sync_deletions":true},{"local_path":"/sdcard/Music","remote_path":"Music","mode":"download"}]}]}"#;
 
-        import(file, &repo, &router).unwrap();
-        let remotes = remote_entries(&repo, &router).unwrap();
+        import(file, &repo, &client).unwrap();
+        let remotes = remote_entries(&repo, &client).unwrap();
         let of = |local: &str| {
             let f = remotes[0]
                 .folders
@@ -517,9 +484,7 @@ mod tests {
         let db = util::await_future(sea_orm::Database::connect("sqlite::memory:")).unwrap();
         util::await_future(Migrator::up(&db, None)).unwrap();
         let repo = crate::infrastructure::persistence::repository::SeaOrmRepository::new(db);
-        let router = ClientRouter::new(std::sync::Arc::new(
-            crate::test_support::FakeBackend::default(),
-        ));
+        let client = crate::test_support::FakeBackend::default();
         let tmp = crate::test_support::TempDir::new("settings_nested");
         let root = tmp.as_str();
         let file = format!(
@@ -528,12 +493,12 @@ mod tests {
                        {{"local_path":"{root}/docs","remote_path":"Docs"}},{{"local_path":"{root}/music","remote_path":"Music"}},{{"local_path":"{root}/old","remote_path":"Old"}}]}}]}}"#
         );
 
-        import(&file, &repo, &router).unwrap();
+        import(&file, &repo, &client).unwrap();
         assert_eq!(
             std::fs::read_link(tmp.path.join("all/Docs")).unwrap(),
             tmp.path.join("docs")
         );
-        let remotes = remote_entries(&repo, &router).unwrap();
+        let remotes = remote_entries(&repo, &client).unwrap();
         let all = remotes[0]
             .folders
             .iter()
@@ -550,16 +515,14 @@ mod tests {
 
     #[test]
     fn files_exported_by_celeste_pass_the_format_check() {
-        let router = ClientRouter::new(std::sync::Arc::new(
-            crate::test_support::FakeBackend::default(),
-        ));
+        let client = crate::test_support::FakeBackend::default();
         let repo = crate::test_support::FakeRepo::default();
         // Version 99 stops the import right after the format check, before it writes any preferences.
         assert!(
             import(
                 r#"{"format":"celeste-settings","version":99,"remotes":[],"preferences":{}}"#,
                 &repo,
-                &router
+                &client
             )
             .unwrap_err()
             .contains("newer")

@@ -143,6 +143,8 @@ pub(crate) struct Core {
     pub(super) drives_on_demand: fn() -> bool,
     /// Whether the detailed log is on, which keeps every action's line in the log; a function so tests choose without the global switch.
     pub(super) detailed_log: fn() -> bool,
+    /// Notifies the user that the remote of this name waits for a new sign-in; tests set their own.
+    pub(super) notify_sign_in: Box<dyn Fn(&str) + Send>,
 }
 
 /// A network drive's transfers since it was last idle, for its log (see [`Core::log_drive`]).
@@ -205,6 +207,7 @@ impl Core {
             drives_ready: HashSet::new(),
             drives_on_demand: || cfg!(target_os = "android"),
             detailed_log: crate::infrastructure::stderr_capture::detailed,
+            notify_sign_in: Box::new(crate::infrastructure::notifications::sign_in_needed),
         }
     }
 
@@ -224,7 +227,12 @@ impl Core {
 
     /// Keep the last numbers a provider actually reported; an unsupported or failed `about` simply changes nothing.
     fn record_usage(&mut self, id: RemoteId, usage: Result<Option<RemoteUsage>, String>) {
-        let Some(remote) = self.remotes.iter().find(|r| r.id == id) else {
+        let Some(name) = self
+            .remotes
+            .iter()
+            .find(|r| r.id == id)
+            .map(|r| r.name.clone())
+        else {
             return;
         };
         match usage {
@@ -237,15 +245,23 @@ impl Core {
             Err(err) => {
                 // A remote without folders makes no other calls, so this is where a wrong password shows. Flagging it keeps the scheduler off the remote; otherwise every pass would try again, and servers such as Nextcloud throttle all logins from this address after a few failures.
                 if is_auth_failure(&err) {
-                    self.state.auth_failure(id);
+                    self.sign_in_needed(id);
                 }
                 if self.usage_failed.insert(id) {
-                    eprintln!(
-                        "syncative: couldn't get the used space of '{}': {err}",
-                        remote.name
-                    );
+                    eprintln!("syncative: couldn't get the used space of '{name}': {err}");
                 }
             }
+        }
+    }
+
+    /// A call failed because `id`'s sign-in no longer works: hold the remote until the user signs in again, and say so once.
+    fn sign_in_needed(&mut self, id: RemoteId) {
+        if self.state.needs_reauth(id) {
+            return;
+        }
+        self.state.auth_failure(id);
+        if let Some(remote) = self.remotes.iter().find(|r| r.id == id) {
+            (self.notify_sign_in)(&remote.name);
         }
     }
 
@@ -908,7 +924,7 @@ impl Core {
                 }
                 self.push_log_line(sync_dir_id, line);
                 if auth_failure {
-                    self.state.auth_failure(remote_id);
+                    self.sign_in_needed(remote_id);
                     if let Some(flag) = self.cancel_flags.get(&remote_id) {
                         flag.store(true, Ordering::Release);
                     }
@@ -1259,8 +1275,9 @@ impl Core {
                 let auth = is_auth_failure(&err);
                 let offline = self.offline || crate::infrastructure::errors::is_offline(&err);
                 if auth {
-                    self.state.auth_failure(remote_id);
+                    self.sign_in_needed(remote_id);
                 }
+                let job = &mut self.uploads[index];
                 if !auth && !offline {
                     job.tries += 1;
                 }
@@ -1277,6 +1294,7 @@ impl Core {
                 }
             }
         }
+        let job = &self.uploads[index];
         if !job.upload.files.is_empty() {
             return;
         }

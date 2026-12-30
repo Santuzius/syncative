@@ -8,7 +8,7 @@
 //	protonctl SESSION mv PATH NEWPATH    rename or move an item (NEWPATH's folder must exist)
 //	protonctl SESSION restore PATH       restore an item from the trash, back to PATH
 //
-// PATH starts at the drive's root ("/Photos/a.txt"). SESSION is a JSON file with the session (uid, access_token, refresh_token, salted_key_pass), as Syncative keeps it in the keyring under "proton-session-<remote>". A session that rotates its tokens is written back to that file. Don't use a session while Syncative uses it: a rotation by one signs the other out.
+// PATH starts at the drive's root ("/Photos/a.txt"). SESSION is a JSON file with the session (uid, access_token, refresh_token, salted_key_pass), the value `session` of the remote's section in Syncative's rclone config. Renewed tokens are written back to that file. Don't use a session while Syncative uses it: a renewal by one signs the other out.
 package main
 
 import (
@@ -26,19 +26,12 @@ func main() {
 		fail(fmt.Errorf("usage: protonctl SESSION ls|tree|put|mkdir|trash|mv|restore ARGS"))
 	}
 	sessionPath, cmd, args := os.Args[1], os.Args[2], os.Args[3:]
-	cred, err := drive.LoadCredential(sessionPath)
-	if err != nil {
-		fail(err)
-	}
 	ctx := context.Background()
-	s, err := drive.Resume(ctx, cred)
+	s, err := drive.ResumeFile(ctx, sessionPath)
 	if err != nil {
 		fail(err)
 	}
 	err = run(ctx, s, cmd, args)
-	if saved, saveErr := s.SaveIfRotated(sessionPath); saveErr != nil || saved {
-		fmt.Fprintln(os.Stderr, "session rotated, saved:", saved, saveErr)
-	}
 	s.Close()
 	if err != nil {
 		fail(err)

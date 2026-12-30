@@ -150,11 +150,11 @@ impl SyncativeApp {
                 self.preferences_note = None;
                 self.log_note = None;
                 self.preferences_error = None;
-                let (repo, router) = (self.repo.clone(), self.rclone.clone());
+                let (repo, client) = (self.repo.clone(), self.rclone.clone());
                 Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
-                            let text = settings_file::export(&*repo, &*router)?;
+                            let text = settings_file::export(&*repo, &*client)?;
                             crate::infrastructure::portal::save_file(
                                 "Export Syncative's settings",
                                 "syncative-settings.json",
@@ -171,7 +171,7 @@ impl SyncativeApp {
                 self.preferences_note = None;
                 self.log_note = None;
                 self.preferences_error = None;
-                let (repo, router) = (self.repo.clone(), self.rclone.clone());
+                let (repo, client) = (self.repo.clone(), self.rclone.clone());
                 Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
@@ -183,7 +183,7 @@ impl SyncativeApp {
                             };
                             let text = String::from_utf8(bytes)
                                 .map_err(|_| "Not a Syncative settings file.".to_owned())?;
-                            settings_file::import(&text, &*repo, &router).map(Some)
+                            settings_file::import(&text, &*repo, &*client).map(Some)
                         })
                         .await
                         .unwrap_or_else(|e| Err(e.to_string()))

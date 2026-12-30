@@ -24,7 +24,7 @@ func PollBrowserSignIn(ctx context.Context, signIn extras.BrowserSignIn) (*Sessi
 		AccessToken:   given.AccessToken,
 		RefreshToken:  given.RefreshToken,
 		SaltedKeyPass: base64.StdEncoding.EncodeToString(given.KeyPassword),
-	})
+	}, nil)
 	if err != nil {
 		extras.RevokeBrowserSession(auth, given)
 		return nil, err

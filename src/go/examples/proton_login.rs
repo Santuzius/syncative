@@ -1,8 +1,8 @@
 //! Live Proton login, then a listing of the drive's root through rclone.
 //!
 //! Reads credentials from env vars — keeps them out of shell history
-//! and argv — then exercises: login → save → resume → list the root
-//! through rclone → logout. For changing the drive, see
+//! and argv — then exercises: login → a remote with the session in an
+//! rclone config in memory → list the root through it → revoke. For changing the drive, see
 //! `cmd/protonctl`.
 //!
 //!     PROTON_USERNAME=alice@proton.me \
@@ -12,12 +12,11 @@
 //!     nix-shell --run "cargo run --manifest-path src/go/Cargo.toml \
 //!         --example proton_login"
 //!
-//! On success you should see a UID, the saved credential file path,
-//! a resumed UID (should match), and a clean logout line. Any error
-//! surfaces as an `Err(...)` from Rust — Go side can't crash the
+//! On success you should see a UID, the root's listing and a clean
+//! revoke line. Any error surfaces as an `Err(...)` from Rust — Go side can't crash the
 //! process across the FFI boundary.
 
-use std::{env, path::PathBuf};
+use std::env;
 
 use syncative_go::{self as native, proton};
 
@@ -44,54 +43,41 @@ fn main() {
     };
     eprintln!("  login OK — uid={}", cred.uid);
 
-    let session_path: PathBuf = env::temp_dir().join(format!(
-        "syncative-proton-session-smoke-{}.json",
-        std::process::id()
-    ));
-    if let Err(err) = proton::save_session(&cred.uid, &session_path) {
-        eprintln!("save_session failed: {err}");
-        // still attempt logout
-        let _ = proton::logout(&cred.uid);
-        std::process::exit(1);
-    }
-    eprintln!("  saved session → {}", session_path.display());
-
-    // Resume into a *second* registered session from the same blob —
-    // proves save / load works without touching the live creds again.
-    let resumed = match proton::resume_session(&session_path) {
-        Ok(c) => c,
-        Err(err) => {
-            eprintln!("resume_session failed: {err}");
-            let _ = proton::logout(&cred.uid);
-            std::process::exit(1);
-        }
-    };
-    eprintln!(
-        "  resumed — uid={} (matches? {})",
-        resumed.uid,
-        resumed.uid == cred.uid
-    );
-
-    // List the drive's root through rclone, the way the sync reaches it: the session is bound to a remote name, which rclone's "native-proton" backend looks up.
-    if let Err(err) = proton::bind_remote(&resumed.uid, "smoke") {
-        eprintln!("bind_remote failed: {err}");
-        let _ = proton::logout(&resumed.uid);
-        std::process::exit(1);
-    }
-    match native::rpc("operations/list", r#"{"fs":"smoke:","remote":""}"#) {
+    // A config in memory only: the session must not end up in the user's own rclone config.
+    let run = |method: &str, input: serde_json::Value| native::rpc(method, input.to_string());
+    let listing = run("config/setpath", serde_json::json!({ "path": "" }))
+        .and_then(|_| {
+            run(
+                "config/create",
+                serde_json::json!({
+                    "name": "smoke",
+                    "type": "native-proton",
+                    "parameters": { "session": serde_json::to_string(&cred).unwrap() },
+                    "opt": { "nonInteractive": true },
+                }),
+            )
+        })
+        // The backend resumes the session, the way the sync reaches it.
+        .and_then(|_| {
+            run(
+                "operations/list",
+                serde_json::json!({ "fs": "smoke:", "remote": "" }),
+            )
+        });
+    match listing {
         Ok(listing) => eprintln!("  root listing: {listing}"),
         Err(err) => eprintln!("  listing failed: {err}"),
     }
-    proton::unbind_remote("smoke");
 
-    match proton::logout(&resumed.uid) {
-        Ok(()) => eprintln!("  logout OK"),
-        Err(err) => eprintln!("  logout returned: {err}"),
+    // The session with the tokens the backend may have renewed.
+    let session = run("config/get", serde_json::json!({ "name": "smoke" }))
+        .ok()
+        .and_then(|config| serde_json::from_str::<serde_json::Value>(&config).ok())
+        .and_then(|config| config["session"].as_str().map(str::to_owned));
+    match session.map(|session| proton::revoke(&session)) {
+        Some(Ok(())) => eprintln!("  revoke OK"),
+        other => eprintln!("  revoke returned: {other:?}"),
     }
-    let _ = std::fs::remove_file(&session_path);
-
-    // The original (first) session is now also invalidated upstream
-    // since it shared the refresh token. No need to log it out again.
     eprintln!("done.");
 }
 

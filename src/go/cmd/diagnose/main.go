@@ -14,21 +14,12 @@ import (
 )
 
 func main() {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "cannot find home dir: %v\n", err)
+	// A JSON file with the session, the value `session` of the remote's section in Syncative's rclone config, as for protonctl.
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: diagnose SESSION [NAME [MODE]]")
 		os.Exit(1)
 	}
-	// Syncative itself stores the session blob in the OS keyring under
-	// `Syncative Keys / proton-session-<remote>`; this tool still wants
-	// a JSON path. Pass one explicitly (e.g. exported with
-	// `secret-tool lookup` first), or fall back to the legacy file
-	// location for users who haven't yet upgraded past the keyring
-	// migration.
-	sessionPath := home + "/.local/share/syncative/proton-session-ProtonDrive.json"
-	if len(os.Args) > 1 {
-		sessionPath = os.Args[1]
-	}
+	sessionPath := os.Args[1]
 
 	targetName := "Text File.txt"
 	if len(os.Args) > 2 {
@@ -45,14 +36,8 @@ func main() {
 	fmt.Printf("Target:       %q\n", targetName)
 	fmt.Printf("Mode:         %s\n\n", mode)
 
-	cred, err := drive.LoadCredential(sessionPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "LoadCredential: %v\n", err)
-		os.Exit(1)
-	}
-
 	ctx := context.Background()
-	sess, err := drive.Resume(ctx, cred)
+	sess, err := drive.ResumeFile(ctx, sessionPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Resume: %v\n", err)
 		os.Exit(1)

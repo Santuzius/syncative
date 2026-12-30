@@ -42,3 +42,11 @@ func SyncativeSaveConfig() (out *C.char) {
 	}
 	return nil
 }
+
+// SyncativeNextConfigSave blocks until rclone wrote its config file, by whatever call: besides new and deleted remotes, a backend writes the tokens it renewed (a sync, a mounted network drive, Android's document provider). Some work only once (Proton, Jottacloud), so Syncative waits here from a thread of its own and stores the file in the keyring each time. Several saves before the call return it once.
+//
+//export SyncativeNextConfigSave
+func SyncativeNextConfigSave() {
+	defer recoverLogged()
+	<-configSaved
+}

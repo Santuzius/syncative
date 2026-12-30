@@ -1,20 +1,14 @@
 package drive
 
-// Session lifecycle for the native Proton Drive client. Handles the
-// login flow (username + password [+ TOTP]), keyring unlock, and
-// token persistence in a small on-disk file Syncative owns. Ported and
-// trimmed from Proton-API-Bridge/common/user.go + keyring.go.
+// Session lifecycle for the native Proton Drive client: the login flow (username + password [+ TOTP]), the keyring unlock, and resuming from a saved credential. Ported and trimmed from Proton-API-Bridge/common/user.go + keyring.go.
 //
-// Holds the in-memory session, an opaque UID handle exposed over cgo,
-// and save/load of the reusable credential blob. The Drive operations
-// (list, upload, download, trash) attach to the Session type.
+// Storing the credential is the caller's: Resume hands it every renewed one. The Drive operations (list, upload, download, trash) attach to the Session type.
 
 import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"sync"
@@ -47,8 +41,7 @@ var (
 	ErrMailboxPasswordRequired  = errors.New("this account uses two-password mode; a mailbox password is required")
 	ErrTwoFARequired            = errors.New("this account requires a 2FA code")
 	ErrFailedToUnlockUserKeys   = errors.New("failed to unlock user keys with the provided password")
-	ErrSessionNotFound          = errors.New("no active session for the given UID")
-	ErrInvalidSessionFile       = errors.New("session file is missing or malformed")
+	ErrInvalidCredential        = errors.New("the saved Proton session is missing or malformed")
 	// Shown instead of Proton's message, which asks to update the app (see extras.CodeBanned).
 	ErrPasswordSignInBlocked = errors.New("Proton blocks signing in with the password from here (Code 2028). Updating Syncative doesn't help; sign in through the browser instead")
 )
@@ -61,24 +54,14 @@ type Session struct {
 	m *proton.Manager
 	c *proton.Client
 
-	// Reusable credential blob. Safe to persist — the saltedKeyPass
-	// is the only crypto-sensitive piece and base64 of that was the
-	// storage format Bridge used.
-	//
-	// AccessToken / RefreshToken rotate underneath us: on a 401 the
-	// upstream client silently refreshes and Proton hands back a NEW
-	// (one-time-use) refresh token. The AuthHandler registered in
-	// Login/Resume writes the rotated pair back here and flips
-	// `rotated`, so a later SaveIfRotated re-persists them. Guarded by
-	// authMu because refreshes fire from arbitrary API-call goroutines
-	// (including the concurrent listings in proton) while
-	// protonextAuth / AsCredential read the same fields.
+	// The reusable credential. AccessToken and RefreshToken change underneath us: on a 401 the upstream client refreshes, and Proton hands back a new refresh token that works once. The AuthHandler registered in Login and Resume writes the new pair here and passes it to onRenewal. Guarded by authMu, because refreshes fire from arbitrary API calls while protonextAuth and AsCredential read the same fields.
 	authMu        sync.RWMutex
-	rotated       bool
 	UID           string
 	AccessToken   string
 	RefreshToken  string
 	SaltedKeyPass string // base64(saltedKeyPass bytes)
+	// onRenewal stores a renewed credential; nil when nobody keeps it.
+	onRenewal func(ReusableCredential)
 
 	// In-memory unlocked keyrings. Cleared on Close().
 	userKR  *crypto.KeyRing
@@ -171,8 +154,7 @@ func loginError(err error) error {
 
 // Login performs a fresh username+password (+ optional TOTP / mailbox
 // password) authentication and decrypts the user / address keyrings.
-// Caller may immediately Save() the returned session to persist
-// tokens.
+// The caller keeps the session's AsCredential to Resume it later.
 func Login(ctx context.Context, p LoginParams) (*Session, error) {
 	if p.Username == "" || p.Password == "" {
 		return nil, ErrUsernamePasswordRequired
@@ -245,10 +227,8 @@ func Login(ctx context.Context, p LoginParams) (*Session, error) {
 	return sess, nil
 }
 
-// Resume rebuilds a Session from a previously-saved credential blob
-// without going through NewClientWithLogin. The saltedKeyPass is
-// reused to skip the password/salt dance.
-func Resume(ctx context.Context, cred ReusableCredential) (*Session, error) {
+// Resume rebuilds a Session from a saved credential, without the password. onRenewal gets the credential each time its tokens were renewed, by whatever call, already during Resume. Proton's refresh tokens work only once, so it has to store it at once: a renewed pair that is only in memory when the process ends forces a new sign-in. For the same reason only one session may use a credential at a time.
+func Resume(ctx context.Context, cred ReusableCredential, onRenewal func(ReusableCredential)) (*Session, error) {
 	saltedKeyPass, err := base64.StdEncoding.DecodeString(cred.SaltedKeyPass)
 	if err != nil {
 		return nil, err
@@ -265,6 +245,7 @@ func Resume(ctx context.Context, cred ReusableCredential) (*Session, error) {
 		AccessToken:   cred.AccessToken,
 		RefreshToken:  cred.RefreshToken,
 		SaltedKeyPass: cred.SaltedKeyPass,
+		onRenewal:     onRenewal,
 		linkCache:     make(map[string]extras.Link),
 		krCache:       make(map[string]*crypto.KeyRing),
 		attrCache:     make(map[string]*FileAttrs),
@@ -338,14 +319,58 @@ func unlockAccount(
 	return userKR, addrKRs, addrs, saltedKeyPass, nil
 }
 
-// ReusableCredential is the persisted session blob. JSON-encoded on
-// disk. Contains the fields needed to call Resume() later without
-// re-prompting the user.
+// ReusableCredential is what a saved session consists of, kept as JSON: enough to Resume it without asking the user. Who has it can read the account's files.
 type ReusableCredential struct {
 	UID           string `json:"uid"`
 	AccessToken   string `json:"access_token"`
 	RefreshToken  string `json:"refresh_token"`
 	SaltedKeyPass string `json:"salted_key_pass"`
+}
+
+// ParseCredential reads a credential from its JSON.
+func ParseCredential(text string) (ReusableCredential, error) {
+	var cred ReusableCredential
+	if err := json.Unmarshal([]byte(text), &cred); err != nil {
+		// Without the JSON error, which can quote the text.
+		return ReusableCredential{}, ErrInvalidCredential
+	}
+	if cred.UID == "" || cred.AccessToken == "" || cred.RefreshToken == "" || cred.SaltedKeyPass == "" {
+		return ReusableCredential{}, ErrInvalidCredential
+	}
+	return cred, nil
+}
+
+// ResumeFile resumes the session whose credential file `path` holds, and writes renewed ones back to it; for command-line tools.
+func ResumeFile(ctx context.Context, path string) (*Session, error) {
+	text, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	cred, err := ParseCredential(string(text))
+	if err != nil {
+		return nil, err
+	}
+	return Resume(ctx, cred, func(cred ReusableCredential) {
+		text, err := json.Marshal(cred)
+		if err == nil {
+			err = os.WriteFile(path, text, 0600)
+		}
+		if err != nil {
+			logf("drive: couldn't save the renewed session: %v", err)
+		}
+	})
+}
+
+// Revoke ends the session of `cred` on Proton's side, so its tokens stop working. No Session may use the credential any more.
+func Revoke(ctx context.Context, cred ReusableCredential) error {
+	m := proton.New(
+		proton.WithAppVersion(AppVersion),
+		proton.WithTransport(extras.NewTransport()),
+	)
+	defer m.Close()
+	c := m.NewClient(cred.UID, cred.AccessToken, cred.RefreshToken)
+	defer c.Close()
+	return c.AuthDelete(ctx)
 }
 
 // AsCredential returns the persistable subset of the session. Read
@@ -389,138 +414,17 @@ func (s *Session) renewAuth(ctx context.Context) (extras.Auth, error) {
 	return auth, nil
 }
 
-// registerAuthHandler wires the upstream client's post-refresh callback
-// to mirror rotated tokens back onto the Session and mark it dirty. The
-// upstream client rotates its own c.acc/c.ref internally; without this
-// the persisted blob keeps the original refresh token, which Proton
-// invalidates on first use — the "must re-enter 2FA every day" bug.
-// Called once from Login and Resume before any Drive API traffic.
+// registerAuthHandler mirrors tokens the upstream client renewed onto the Session and hands them to onRenewal. The upstream client renews its own copy only; without this the stored credential keeps the original refresh token, which Proton invalidates on first use. Called once from Login and Resume, before any Drive API traffic.
 func (s *Session) registerAuthHandler() {
 	s.c.AddAuthHandler(func(auth proton.Auth) {
 		s.authMu.Lock()
-		defer s.authMu.Unlock()
 		s.AccessToken = auth.AccessToken
 		s.RefreshToken = auth.RefreshToken
-		s.rotated = true
-		renewed(s.UID)
-	})
-}
-
-// renewals holds the UIDs of sessions whose tokens were renewed and not yet handed out by NextRotation.
-var renewals = struct {
-	sync.Mutex
-	uids   map[string]struct{}
-	signal chan struct{}
-}{uids: map[string]struct{}{}, signal: make(chan struct{}, 1)}
-
-func renewed(uid string) {
-	renewals.Lock()
-	renewals.uids[uid] = struct{}{}
-	renewals.Unlock()
-	select {
-	case renewals.signal <- struct{}{}:
-	default:
-	}
-}
-
-// Rotation is a session whose tokens were renewed, with the remotes bound to it (none during a sign-in or resume, whose caller stores the session itself).
-type Rotation struct {
-	UID     string   `json:"uid"`
-	Remotes []string `json:"remotes"`
-}
-
-// NextRotation waits until the tokens of a session were renewed, by any call (sync, mount, Android's document provider, change checks). Proton's refresh tokens work only once, so the caller stores the session at once: a renewed pair that is only in memory when the process ends forces a new sign-in. Several renewals of one session before the call return it once.
-func NextRotation() Rotation {
-	for {
-		renewals.Lock()
-		for uid := range renewals.uids {
-			delete(renewals.uids, uid)
-			renewals.Unlock()
-			return Rotation{UID: uid, Remotes: remotesOf(uid)}
-		}
-		renewals.Unlock()
-		<-renewals.signal
-	}
-}
-
-func remotesOf(uid string) []string {
-	registryMu.RLock()
-	defer registryMu.RUnlock()
-	var out []string
-	for remote, bound := range remotes {
-		if bound == uid {
-			out = append(out, remote)
-		}
-	}
-	return out
-}
-
-// Save writes the session's reusable credential to `path`. Permissions
-// are 0600 — only Syncative's user should be able to read the file.
-func (s *Session) Save(path string) error {
-	data, err := json.MarshalIndent(s.AsCredential(), "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, data, 0600)
-}
-
-// SaveIfRotated writes the credential to `path` only when the tokens
-// have rotated since the last save, clearing the dirty flag on a
-// successful write. Returns whether a write happened so the caller can
-// skip re-storing an unchanged blob in the OS keyring every sync pass.
-// The flag is cleared only after the file is written; if the caller's
-// downstream persistence fails the in-memory tokens still carry the
-// running session, and the next rotation re-arms the flag.
-func (s *Session) SaveIfRotated(path string) (bool, error) {
-	s.authMu.Lock()
-	if !s.rotated {
 		s.authMu.Unlock()
-		return false, nil
-	}
-	cred := ReusableCredential{
-		UID:           s.UID,
-		AccessToken:   s.AccessToken,
-		RefreshToken:  s.RefreshToken,
-		SaltedKeyPass: s.SaltedKeyPass,
-	}
-	s.authMu.Unlock()
-
-	data, err := json.MarshalIndent(cred, "", "  ")
-	if err != nil {
-		return false, err
-	}
-	if err := os.WriteFile(path, data, 0600); err != nil {
-		return false, err
-	}
-
-	// Clear the flag only if no newer rotation slipped in while we were
-	// writing — otherwise the just-landed (newer) token pair would be
-	// dropped until the next rotation. Leaving `rotated` set makes the
-	// next SaveIfRotated re-persist the current pair.
-	s.authMu.Lock()
-	if s.AccessToken == cred.AccessToken && s.RefreshToken == cred.RefreshToken {
-		s.rotated = false
-	}
-	s.authMu.Unlock()
-	return true, nil
-}
-
-// LoadCredential reads a credential blob from disk. Caller passes it
-// to Resume() to rehydrate a session.
-func LoadCredential(path string) (ReusableCredential, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ReusableCredential{}, err
-	}
-	var cred ReusableCredential
-	if err := json.Unmarshal(data, &cred); err != nil {
-		return ReusableCredential{}, ErrInvalidSessionFile
-	}
-	if cred.UID == "" || cred.AccessToken == "" || cred.RefreshToken == "" || cred.SaltedKeyPass == "" {
-		return ReusableCredential{}, ErrInvalidSessionFile
-	}
-	return cred, nil
+		if s.onRenewal != nil {
+			s.onRenewal(s.AsCredential())
+		}
+	})
 }
 
 // Close tears down the session's clients and wipes unlocked keyrings
@@ -556,96 +460,4 @@ func (s *Session) Close() {
 		s.m.Close()
 		s.m = nil
 	}
-}
-
-// Logout revokes the session on Proton's side (invalidating the
-// refresh token) and then Close()s local state.
-func (s *Session) Logout(ctx context.Context) error {
-	if s.c == nil {
-		return nil
-	}
-	err := s.c.AuthDelete(ctx)
-	s.Close()
-	return err
-}
-
-// -----------------------------------------------------------------
-// Session registry — keyed by UID so cgo callers can hand a short
-// string handle across the FFI boundary instead of a raw pointer.
-
-var (
-	registryMu sync.RWMutex
-	registry   = make(map[string]*Session)
-)
-
-// Register stores a session and returns its UID.
-func Register(s *Session) string {
-	registryMu.Lock()
-	defer registryMu.Unlock()
-	registry[s.UID] = s
-	return s.UID
-}
-
-// Lookup retrieves a session by UID. Returns (nil, ErrSessionNotFound)
-// if the session isn't registered.
-func Lookup(uid string) (*Session, error) {
-	registryMu.RLock()
-	defer registryMu.RUnlock()
-	s, ok := registry[uid]
-	if !ok {
-		return nil, ErrSessionNotFound
-	}
-	return s, nil
-}
-
-// Unregister removes a session from the registry, and the remotes bound to it. Does NOT call
-// Close() — caller is responsible for cleanup.
-func Unregister(uid string) {
-	registryMu.Lock()
-	defer registryMu.Unlock()
-	delete(registry, uid)
-	for remote, bound := range remotes {
-		if bound == uid {
-			delete(remotes, remote)
-		}
-	}
-}
-
-// remotes maps the names of Syncative's Proton remotes to the UID of their session, for the rclone backend, which is asked by remote name. Guarded by registryMu.
-var remotes = make(map[string]string)
-
-// BindRemote makes `remote` use the registered session `uid`, replacing an earlier one, whose UID it returns ("" for none).
-func BindRemote(remote, uid string) string {
-	registryMu.Lock()
-	defer registryMu.Unlock()
-	before := remotes[remote]
-	remotes[remote] = uid
-	return before
-}
-
-// UnbindRemote drops the session of `remote` and returns its UID ("" for none); the session itself stays registered.
-func UnbindRemote(remote string) string {
-	registryMu.Lock()
-	defer registryMu.Unlock()
-	uid := remotes[remote]
-	delete(remotes, remote)
-	return uid
-}
-
-// ErrRemoteNotSignedIn is the error of a Proton remote without a session, e.g. one not resumed yet.
-var ErrRemoteNotSignedIn = errors.New("Proton Drive remote is not signed in")
-
-// ForRemote returns the session bound to `remote`.
-func ForRemote(remote string) (*Session, error) {
-	registryMu.RLock()
-	defer registryMu.RUnlock()
-	uid, ok := remotes[remote]
-	if !ok {
-		return nil, fmt.Errorf("%w: %s", ErrRemoteNotSignedIn, remote)
-	}
-	s, ok := registry[uid]
-	if !ok {
-		return nil, fmt.Errorf("%w: %s", ErrRemoteNotSignedIn, remote)
-	}
-	return s, nil
 }

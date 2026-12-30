@@ -19,7 +19,6 @@ pub mod ffi {
 use std::{
     ffi::{CStr, CString},
     os::raw::c_char,
-    path::Path,
 };
 
 use serde::{Deserialize, Serialize};
@@ -177,6 +176,11 @@ pub fn save_config() -> Result<(), String> {
     }
 }
 
+/// Block until rclone wrote its config file, by whatever call: besides new and deleted remotes, a backend writes the tokens it renewed. Call it in a loop from a thread of its own.
+pub fn next_config_save() {
+    unsafe { ffi::SyncativeNextConfigSave() };
+}
+
 /// Copy a string the Go side allocated, and free it.
 unsafe fn take_string(ptr: *mut c_char) -> String {
     let text = unsafe { CStr::from_ptr(ptr) }
@@ -298,7 +302,7 @@ pub fn folder_tags(
 /// `dav.ErrNoFolderTags` in src/go/rclone/dav/tags.go.
 const NO_FOLDER_TAGS: &str = "the remote has no folder ETags";
 
-/// Drop the backend kept for `remote`'s change log, e.g. after its config was replaced or deleted.
+/// Drop everything the Go side keeps for `remote` after its config was replaced or deleted, so the next call makes its backend anew.
 pub fn forget_remote(remote: &str) {
     if let Ok(c_remote) = CString::new(remote) {
         unsafe { ffi::RcloneForgetRemote(c_remote.as_ptr() as *mut c_char) };
@@ -330,8 +334,6 @@ pub fn proton_drive_version() -> String {
 /// cgo entry points.
 pub mod proton {
     use super::{call_json, ffi, invoke_raw};
-    use std::path::Path;
-
     /// Set the app identity Proton sees in `x-pm-appversion`. Call once at startup, before any login or resume.
     pub fn set_app_version(version: &str) -> Result<(), String> {
         invoke_raw(
@@ -339,25 +341,6 @@ pub mod proton {
             &serde_json::json!({ "version": version }),
         )?;
         Ok(())
-    }
-
-    /// Make the rclone remote `remote` reach Proton through the registered session `uid`, so rclone calls on it use that session. Returns the UID of the session it replaces, which the caller ends with [`logout`] once nothing uses it.
-    pub fn bind_remote(uid: &str, remote: &str) -> Result<Option<String>, String> {
-        let data = invoke_raw(
-            |payload| unsafe { ffi::ProtonDrive_BindRemote(payload) },
-            &serde_json::json!({ "uid": uid, "remote": remote }),
-        )?;
-        Ok(data
-            .and_then(|d| d.get("replaced")?.as_str().map(str::to_owned))
-            .filter(|uid| !uid.is_empty()))
-    }
-
-    /// Undo [`bind_remote`], e.g. when the remote is removed; its session is revoked on Proton's side.
-    pub fn unbind_remote(remote: &str) {
-        let _ = invoke_raw(
-            |payload| unsafe { ffi::ProtonDrive_UnbindRemote(payload) },
-            &serde_json::json!({ "remote": remote }),
-        );
     }
 
     /// Close every connection to Proton after a network change: requests cut off by it fail at once instead of waiting for data that never comes, and their retries dial over the new network.
@@ -416,10 +399,8 @@ pub mod proton {
         }
     }
 
-    /// Reusable credential — the JSON shape stored on disk and handed
-    /// back from `login` / `resume`. `uid` is the session handle used
-    /// by subsequent operations.
-    #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+    /// A session as [`login`] and [`poll_browser_sign_in`] return it. As JSON it is the `session` option of the remote's rclone config, which the Proton backend resumes it from and writes renewed tokens back to. Who has it can read the account's files.
+    #[derive(Clone, serde::Deserialize, serde::Serialize)]
     pub struct ReusableCredential {
         pub uid: String,
         pub access_token: String,
@@ -454,7 +435,7 @@ pub mod proton {
         )
     }
 
-    /// Ask once whether the user has finished `sign_in`. `Ok(None)`: not yet. The credential is registered like one from [`login`].
+    /// Ask once whether the user has finished `sign_in`. `Ok(None)`: not yet.
     pub fn poll_browser_sign_in(
         sign_in: &BrowserSignIn,
     ) -> Result<Option<ReusableCredential>, String> {
@@ -468,73 +449,15 @@ pub mod proton {
         .transpose()
     }
 
-    /// Log out — revokes the session server-side AND drops local state.
-    pub fn logout(uid: &str) -> Result<(), String> {
+    /// End the session of `session`, a [`ReusableCredential`] as JSON, on Proton's side.
+    pub fn revoke(session: &str) -> Result<(), String> {
+        let session: serde_json::Value =
+            serde_json::from_str(session).map_err(|_| "malformed session".to_owned())?;
         invoke_raw(
-            |payload| unsafe { ffi::ProtonDrive_Logout(payload) },
-            &serde_json::json!({ "uid": uid }),
+            |payload| unsafe { ffi::ProtonDrive_Revoke(payload) },
+            &session,
         )?;
         Ok(())
-    }
-
-    /// Persist the named session's reusable credential blob to disk.
-    /// File is written with 0600 perms (Unix) by the Go side.
-    pub fn save_session(uid: &str, path: &Path) -> Result<(), String> {
-        invoke_raw(
-            |payload| unsafe { ffi::ProtonDrive_SaveSession(payload) },
-            &serde_json::json!({
-                "uid": uid,
-                "path": path.to_string_lossy(),
-            }),
-        )?;
-        Ok(())
-    }
-
-    /// Persist the named session's credential blob to `path` only when
-    /// the tokens have rotated (via a background refresh) since the
-    /// last save. Returns `true` when a fresh blob was written — the
-    /// caller then re-stores it in the keyring; `false` means nothing
-    /// changed and no file was touched. Cheap to call after every sync
-    /// pass.
-    pub fn save_session_if_rotated(uid: &str, path: &Path) -> Result<bool, String> {
-        #[derive(serde::Deserialize)]
-        struct Saved {
-            saved: bool,
-        }
-        let out = call_json::<_, Saved>(
-            |payload| unsafe { ffi::ProtonDrive_SaveSessionIfRotated(payload) },
-            &serde_json::json!({
-                "uid": uid,
-                "path": path.to_string_lossy(),
-            }),
-        )?;
-        Ok(out.saved)
-    }
-
-    /// A session whose tokens were renewed, and the remotes bound to it.
-    #[derive(Clone, Debug, serde::Deserialize)]
-    pub struct Rotation {
-        pub uid: String,
-        #[serde(default)]
-        pub remotes: Vec<String>,
-    }
-
-    /// Blocks until the tokens of a session were renewed, by whatever call renewed them. Call it in a loop from a thread of its own.
-    pub fn next_rotation() -> Result<Rotation, String> {
-        call_json::<_, Rotation>(
-            |payload| unsafe { ffi::ProtonDrive_NextRotation(payload) },
-            &serde_json::json!({}),
-        )
-    }
-
-    /// Rehydrate a session from a credential blob previously written
-    /// by `save_session`. Returns the credential so the caller can
-    /// pick up the `uid`.
-    pub fn resume_session(path: &Path) -> Result<ReusableCredential, String> {
-        call_json::<_, ReusableCredential>(
-            |payload| unsafe { ffi::ProtonDrive_ResumeSession(payload) },
-            &serde_json::json!({ "path": path.to_string_lossy() }),
-        )
     }
 
     /// Internal: the caller-visible error type for every `ProtonDrive_*`
@@ -614,11 +537,6 @@ fn read_c_string(raw: *mut c_char) -> String {
     unsafe { ffi::RcloneFreeString(raw) };
     out
 }
-
-// `Path` / `Serialize` need to be in scope somewhere or unused-imports
-// screams; re-assert here.
-#[allow(dead_code)]
-fn _path_used_somewhere(_p: &Path) {}
 
 #[cfg(test)]
 mod tests {

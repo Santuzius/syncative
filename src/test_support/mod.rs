@@ -20,7 +20,7 @@ use std::{
 use time::OffsetDateTime;
 
 use crate::domain::{
-    remote::{Backend, Remote, RemoteId, SyncPolicy},
+    remote::{Remote, RemoteId, SyncPolicy},
     sync::{RemoteItem, SyncDir, SyncDirId},
 };
 
@@ -84,8 +84,6 @@ pub fn remote(id: i32, name: &str) -> Remote {
         name: name.to_owned(),
         policy: SyncPolicy::default(),
         provider_kind: None,
-        backend: Backend::Rclone,
-        session_path: None,
     }
 }
 

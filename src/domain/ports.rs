@@ -68,12 +68,6 @@ pub trait Repository: Send + Sync {
         name: &str,
     ) -> BoxFuture<'_, Result<Option<Remote>, RepositoryError>>;
     fn insert_remote(&self, name: String) -> BoxFuture<'_, Result<RemoteId, RepositoryError>>;
-    /// Insert a remote whose adapter is the native ProtonDrive client. `session_path` is the absolute path to the persisted credential blob the app-start flow will later feed to `ProtonDrive_ResumeSession`.
-    fn insert_native_proton_remote(
-        &self,
-        name: String,
-        session_path: String,
-    ) -> BoxFuture<'_, Result<RemoteId, RepositoryError>>;
     /// Delete a remote, all of its sync_dirs, and all of their sync_items.
     fn cascade_delete_remote(&self, id: RemoteId) -> BoxFuture<'_, Result<(), RepositoryError>>;
     /// Delete a sync_dir (by `(local_path, remote_path)`) and all of its sync_items.
@@ -230,6 +224,9 @@ pub trait Repository: Send + Sync {
     ) -> BoxFuture<'_, Result<(), RepositoryError>>;
 }
 
+/// How often a full listing checks a change source that may miss something, see [`BackendClient::full_listing_every`].
+pub const FULL_LISTING_EVERY: Duration = Duration::from_secs(60 * 60);
+
 pub trait BackendClient: Send + Sync {
     fn stat(&self, remote: &str, path: &str, cancel: &Cancel)
     -> Result<Option<RemoteItem>, String>;
@@ -344,7 +341,7 @@ pub trait BackendClient: Send + Sync {
 
     /// How long the database may stand in for the remote listing before a full listing checks it, in case the change source missed something; `None` for a change source that misses nothing.
     fn full_listing_every(&self, _remote: &str) -> Option<Duration> {
-        Some(Duration::from_secs(60 * 60))
+        Some(FULL_LISTING_EVERY)
     }
 
     /// The change tags ([`RemoteItem::tag`]) of the folders directly in folder `path`, by path; `None` for a backend without them. Read before listing the folder, so a change in between makes a tag look older, never newer.

@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 
 use crate::{
     domain::{
-        ports::Repository,
+        ports::{BackendClient, Repository},
         remote::{Remote, RemoteId},
         sync::{
             Conflict, ModeChange, NestedFilter, SyncDir, SyncDirExclusion, SyncDirId, SyncMode,
@@ -21,7 +21,6 @@ use crate::{
     engine::{self, Snapshot},
     infrastructure::{
         autostart,
-        client_router::ClientRouter,
         tray::{self, TrayAction, TrayUpdate},
     },
     screens::{
@@ -142,8 +141,7 @@ pub enum Message {
 
 pub struct SyncativeApp {
     repo: Arc<dyn Repository>,
-    /// Client router — dispatches BackendClient calls per-remote. `Arc<ClientRouter>` rather than `Arc<dyn BackendClient>` so the add-/delete-remote paths can register / unregister native sessions on it; sync code downcasts on the fly (ClientRouter implements BackendClient).
-    rclone: Arc<ClientRouter>,
+    rclone: Arc<dyn BackendClient>,
     /// The sync engine, which runs the passes and keeps their state and logs.
     engine: engine::Handle,
     /// The engine's latest state.
@@ -265,7 +263,7 @@ pub struct SyncativeApp {
 impl SyncativeApp {
     fn new(
         repo: Arc<dyn Repository>,
-        rclone: Arc<ClientRouter>,
+        rclone: Arc<dyn BackendClient>,
         engine: engine::Handle,
         show_window: bool,
     ) -> (Self, Task<Message>) {
@@ -402,7 +400,7 @@ pub(crate) fn local_paths_overlap(a: &str, b: &str) -> bool {
 /// Boot opens the window unless `show_window` is unset (`--hidden`, which the autostart entry passes): at login a pop-up would steal focus. The user surfaces it through the tray or by launching the binary again.
 pub fn run(
     repo: Arc<dyn Repository>,
-    rclone: Arc<ClientRouter>,
+    rclone: Arc<dyn BackendClient>,
     engine: engine::Handle,
     show_window: bool,
 ) -> iced::Result {

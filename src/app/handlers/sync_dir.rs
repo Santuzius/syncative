@@ -8,7 +8,7 @@ use iced::{Task, widget::text_editor};
 
 use crate::{
     domain::{
-        ports::{BackendClient, Repository},
+        ports::Repository,
         remote::RemoteId,
         sync::{NestedFilter, SyncDir, SyncDirExclusion, SyncDirExclusionId, SyncDirId, SyncMode},
     },

@@ -28,10 +28,9 @@ pub fn is_auth_failure(msg: &str) -> bool {
         "invalid refresh token",
         "session expired",
         "de-auth",
+        // A Proton remote without a session (`rclonefs.ErrNotSignedIn`).
+        "not signed in to proton drive",
     ];
-    if msg.contains(crate::infrastructure::proton::client::REAUTH_HINT) {
-        return true;
-    }
     let lower = msg.to_ascii_lowercase();
     MARKERS.iter().any(|m| lower.contains(m))
 }
@@ -61,13 +60,12 @@ pub fn is_offline(msg: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infrastructure::proton::client::REAUTH_HINT;
 
     #[test]
     fn recognises_unreachable_providers() {
         for msg in [
             r#"received no response from API: Get "https://mail.proton.me/api/drive/shares/x/folders/y/children?Page=0": dial tcp 185.70.42.37:443: connect: connection refused"#,
-            "Proton Drive session for 'P' not resumed yet (received no response from API: Get \"https://mail.proton.me/api/core/v4/users\": read tcp 10.111.222.1:48968->185.70.42.37:443: read: connection reset by peer). Retrying automatically — no action needed.",
+            "couldn't resume the Proton Drive session of 'P': received no response from API: Get \"https://mail.proton.me/api/core/v4/users\": read tcp 10.111.222.1:48968->185.70.42.37:443: read: connection reset by peer",
             r#"couldn't list directory: Get "https://www.googleapis.com/drive/v3/files?alt=json": dial tcp: lookup www.googleapis.com: no such host"#,
         ] {
             assert!(is_offline(msg), "{msg}");
@@ -104,7 +102,7 @@ mod tests {
             "invalid refresh token",
             "couldn't fetch token: invalid_grant: maybe token expired? - try refreshing with \"rclone config reconnect gdrive:\"",
             "error in ListJSON: couldn't list directory: googleapi: Error 401: Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential.\nMore details:\nReason: authError, Message: Invalid Credentials",
-            &format!("Proton Drive session for 'P' not found in keyring. {REAUTH_HINT}"),
+            "not signed in to Proton Drive: P",
         ] {
             assert!(is_auth_failure(msg), "{msg}");
         }
@@ -112,12 +110,7 @@ mod tests {
 
     #[test]
     fn passing_faults_dont_ask_for_a_sign_in() {
-        for msg in [
-            "Proton Drive session for 'P' not resumed yet (dial tcp: no such host). Retrying automatically — no action needed.",
-            // A Secret Service hiccup on the resume path: recoverable, not a dead session.
-            "keyring read failed: Platform secure storage failure: Crypto error: Unpad Error",
-        ] {
-            assert!(!is_auth_failure(msg), "{msg}");
-        }
+        let msg = "couldn't resume the Proton Drive session of 'P': dial tcp: no such host";
+        assert!(!is_auth_failure(msg), "{msg}");
     }
 }

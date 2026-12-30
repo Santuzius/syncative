@@ -2,18 +2,16 @@
 //!
 //! All entries live under the `Syncative Keys` service so they group
 //! together in Seahorse / KWallet / GNOME Keyring under one heading.
-//! Two kinds of blob are stored:
+//! Two entries are stored:
 //!
-//! - one entry per native-Proton remote, keyed `proton-session-<name>`,
-//!   holding the JSON `ReusableCredential` blob the Go side reads back
-//!   on resume;
-//! - one entry keyed `rclone-config`, holding the raw text of
-//!   `rclone.conf` so its OAuth / WebDAV credentials never sit on disk
-//!   in plaintext between runs.
+//! - `rclone-config`, the raw text of `rclone.conf` with every remote's
+//!   credentials (OAuth tokens, passwords, Proton's session), encrypted
+//!   by rclone;
+//! - `rclone-config-password`, the password rclone encrypts it with.
 //!
 //! The entry interaction is intentionally narrow: `store`, `load` (None
 //! when missing), `delete` (idempotent). Higher layers convert between
-//! these and tempfiles where the Go FFI / librclone insists on a path.
+//! these and the config file librclone insists on.
 //!
 //! Android has no Secret Service; there each entry is a file in the app's private storage, encrypted with a key held by the Android Keystore (see `infrastructure::android::secrets`).
 
@@ -29,11 +27,6 @@ pub const RCLONE_ACCOUNT: &str = "rclone-config";
 
 /// Account name for the password rclone encrypts its config file with.
 pub const RCLONE_PASSWORD_ACCOUNT: &str = "rclone-config-password";
-
-/// Account name for a native-Proton remote's session blob.
-pub fn proton_account(remote_name: &str) -> String {
-    format!("proton-session-{remote_name}")
-}
 
 #[cfg(not(target_os = "android"))]
 fn entry(account: &str) -> Result<Entry, String> {

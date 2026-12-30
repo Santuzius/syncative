@@ -5,28 +5,31 @@
 //! since that's what librclone exposes. Async-ifying is deferred until the
 //! orchestrator moves onto a proper tokio runtime.
 //!
-//! Whenever the rclone config file changes, by `create_config`, `delete_config` or rclone itself renewing a token during a pass, its full text goes into the OS keyring under `Syncative Keys / rclone-config`. That way the on-disk file becomes a transient, regenerable artefact and the source of truth lives behind libsecret.
+//! Whenever the rclone config file changes, by `create_config`, `delete_config` or a backend renewing a token, its full text goes into the OS keyring under `Syncative Keys / rclone-config`. That way the on-disk file becomes a transient, regenerable artefact and the source of truth lives behind libsecret.
 
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
+    time::Duration,
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::domain::{
     ports::{BackendClient, Cancel},
-    remote::RemoteUsage,
+    remote::{ProviderKind, RemoteUsage},
     sync::{Changes, ContentHash, FileDetails, HashKind, ListFilter, RemoteChange, RemoteItem},
 };
 use crate::infrastructure::secrets;
 
 use super::rpc::{self, BackendListFilter, BackendRemoteItem, RcloneError};
 
+/// The option of a Proton remote's config that holds its session (`rclonefs.SessionOption` in src/go/proton/rclonefs/sessions.go).
+pub const PROTON_SESSION: &str = "session";
+
 #[derive(Clone)]
 pub struct LibrcloneClient {
-    /// `None` for a client that never changes the config, see [`Self::for_backend_calls`].
-    rclone_config_path: Option<PathBuf>,
+    rclone_config_path: PathBuf,
 }
 
 impl LibrcloneClient {
@@ -35,23 +38,16 @@ impl LibrcloneClient {
     /// and sync the contents to the keyring.
     pub fn new(rclone_config_path: PathBuf) -> Self {
         watch_config(&rclone_config_path);
-        Self {
-            rclone_config_path: Some(rclone_config_path),
-        }
+        Self { rclone_config_path }
     }
 
-    /// A client for the calls on a remote's files, for remotes whose config isn't in the rclone config file (Proton, see [`crate::infrastructure::proton::client::ProtonClient`]); it leaves the keyring's copy of the config alone.
-    pub fn for_backend_calls() -> Self {
-        Self {
-            rclone_config_path: None,
-        }
+    /// Push the current on-disk rclone config into the keyring. False when the keyring didn't take it.
+    pub fn sync_to_keyring(&self) -> bool {
+        store_config(&self.rclone_config_path)
     }
 
-    /// Push the current on-disk rclone config into the keyring.
-    fn sync_to_keyring(&self) {
-        if let Some(path) = &self.rclone_config_path {
-            store_config(path);
-        }
+    fn is_proton(&self, remote: &str) -> bool {
+        matches!(self.remote_type(remote), Ok(Some(t)) if t == ProviderKind::ProtonDrive.rclone_type())
     }
 }
 
@@ -61,17 +57,31 @@ static KEYRING_COPY: Mutex<Option<String>> = Mutex::new(None);
 /// The config file [`store_watched_config`] keeps in the keyring.
 static WATCHED_CONFIG: OnceLock<PathBuf> = OnceLock::new();
 
-/// Have [`store_watched_config`] keep the keyring's copy of the config file at `path` current. The file as it is now counts as stored, so a start whose keyring read failed doesn't overwrite the keyring with what it found.
+/// Keep the keyring's copy of the config file at `path` current: a thread waits for rclone to write the file and stores it at once. The file as it is now counts as stored, so a start whose keyring read failed doesn't overwrite the keyring with what it found.
+///
+/// rclone writes the file itself when a backend renews its token, by whatever call: a sync, a mounted network drive, Android's document provider or a change check. Some refresh tokens work only once (Proton, Jottacloud), so a renewed one that isn't in the keyring when the process ends (Android, an update) signs the remote out.
 fn watch_config(path: &Path) {
-    if WATCHED_CONFIG.set(path.to_owned()).is_ok() {
-        *keyring_copy() = std::fs::read_to_string(path).ok();
+    if WATCHED_CONFIG.set(path.to_owned()).is_err() {
+        return;
+    }
+    *keyring_copy() = std::fs::read_to_string(path).ok();
+    let spawned = std::thread::Builder::new()
+        .name("rclone-config".to_owned())
+        .spawn(|| {
+            loop {
+                syncative_go::next_config_save();
+                store_watched_config();
+            }
+        });
+    if let Err(err) = spawned {
+        eprintln!("syncative: couldn't start the thread that stores renewed sign-ins: {err}");
     }
 }
 
-/// Store the config file in the keyring if it changed since [`KEYRING_COPY`]. rclone rewrites the file itself when it renews an OAuth token, and some providers (Jottacloud) hand out a new refresh token each time and soon stop taking the old one: the keyring's copy would sign the remote out at the next start. The engine calls this after every pass, where rclone renews tokens, and before the app quits; reading the small file wakes nothing up between passes.
+/// Store the config file in the keyring if it changed since [`KEYRING_COPY`]. The engine calls this after every pass and before the app quits, in case the keyring refused it when rclone wrote it; reading the small file wakes nothing up between passes.
 pub fn store_watched_config() {
     if let Some(path) = WATCHED_CONFIG.get() {
-        store_config(path);
+        let _ = store_config(path);
     }
 }
 
@@ -81,8 +91,10 @@ fn keyring_copy() -> std::sync::MutexGuard<'static, Option<String>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Store the config file at `path` in the keyring unless the keyring already has this text. Logged on failure but not propagated: the user-visible operation has already succeeded, and failing it because the keyring is unhappy would just leave them with a broken UI. A failed store is tried again after the next pass.
-fn store_config(path: &Path) {
+/// Store the config file at `path` in the keyring unless the keyring already has this text; false when that failed. Callers mostly go on: the user-visible operation has already succeeded, and failing it because the keyring is unhappy would just leave them with a broken UI. A failed store is tried again after the next pass.
+fn store_config(path: &Path) -> bool {
+    // Held from the read on, so two callers can't store an older text over a newer one.
+    let mut copy = keyring_copy();
     let body = match std::fs::read_to_string(path) {
         Ok(body) => body,
         Err(err) => {
@@ -90,21 +102,26 @@ fn store_config(path: &Path) {
                 "syncative: rclone config keyring sync skipped — couldn't read {}: {err}",
                 path.display(),
             );
-            return;
+            return false;
         }
     };
-    let mut copy = keyring_copy();
     if copy.as_deref() == Some(body.as_str()) {
-        return;
+        return true;
     }
     match secrets::store(secrets::RCLONE_ACCOUNT, &body) {
-        Ok(()) => *copy = Some(body),
-        Err(err) => eprintln!("syncative: rclone config keyring sync failed: {err}"),
+        Ok(()) => {
+            *copy = Some(body);
+            true
+        }
+        Err(err) => {
+            eprintln!("syncative: rclone config keyring sync failed: {err}");
+            false
+        }
     }
 }
 
 /// The hash the backend of `remote` keeps of each file, of the kinds the sync compares; SHA-1 where it keeps several (a local folder keeps them all, ownCloud SHA-1 and MD5), MD5 on Koofr and Jottacloud, BLAKE3 on Filen, whose files may have SHA-512 instead ([`HashKind::fallback`]). `None` for a backend without one, or when rclone can't say.
-pub(crate) fn hash_kind(remote: &str, cancel: &Cancel) -> Option<HashKind> {
+fn hash_kind(remote: &str, cancel: &Cancel) -> Option<HashKind> {
     let names = rpc::sync::hash_names(remote, cancel).ok()?;
     [
         HashKind::Sha1,
@@ -120,7 +137,7 @@ pub(crate) fn hash_kind(remote: &str, cancel: &Cancel) -> Option<HashKind> {
 }
 
 /// A file's details from rclone's `operations/stat` with the hash of kind `kind`, or of its fallback where the file lacks it, and metadata.
-pub(crate) fn file_details(item: BackendRemoteItem, kind: Option<HashKind>) -> FileDetails {
+fn file_details(item: BackendRemoteItem, kind: Option<HashKind>) -> FileDetails {
     FileDetails {
         size: u64::try_from(item.size).ok(),
         // The time the file was last modified where the backend keeps it apart from the listing's time (Proton lists the upload's).
@@ -275,10 +292,20 @@ impl BackendClient for LibrcloneClient {
         cancel: &Cancel,
     ) -> Result<Option<FileDetails>, String> {
         let kind = hash_kind(remote, cancel);
-        let item = rpc::sync::details(remote, path, kind, cancel).map_err(|err| err.error)?;
-        Ok(item
-            .filter(|item| !item.is_dir)
-            .map(|item| file_details(item, kind)))
+        let item = rpc::sync::details(remote, path, kind, cancel)
+            .map_err(|err| err.error)?
+            .filter(|item| !item.is_dir);
+        // Proton's backend gives every file's time as "mtime" and leaves it out when Proton didn't answer: the listed time, the upload's, would give the file a wrong date.
+        if item
+            .as_ref()
+            .is_some_and(|item| !item.metadata.contains_key("mtime"))
+            && self.is_proton(remote)
+        {
+            return Err(format!(
+                "Proton didn't give the modification time of '{path}'; it is asked again in a later pass."
+            ));
+        }
+        Ok(item.map(|item| file_details(item, kind)))
     }
 
     fn mkdir(&self, remote: &str, path: &str, cancel: &Cancel) -> Result<(), String> {
@@ -321,7 +348,9 @@ impl BackendClient for LibrcloneClient {
         remote_path: &str,
         cancel: &Cancel,
     ) -> Result<(), String> {
-        rpc::sync::copy_to_local(local_path, remote, remote_path, false, cancel)
+        // On Proton the copy takes the time the file was last modified from the metadata; the listed time is the upload's.
+        let metadata = self.is_proton(remote);
+        rpc::sync::copy_to_local(local_path, remote, remote_path, metadata, cancel)
             .map_err(|err| err.error)
     }
 
@@ -392,6 +421,7 @@ impl BackendClient for LibrcloneClient {
         match config.get("type").and_then(|v| v.as_str()) {
             Some("drive" | "dropbox" | "onedrive") => missing("token"),
             Some("webdav") => missing("pass"),
+            Some(t) if t == ProviderKind::ProtonDrive.rclone_type() => missing(PROTON_SESSION),
             _ => false,
         }
     }
@@ -454,6 +484,11 @@ impl BackendClient for LibrcloneClient {
             root_id: None,
             changes,
         })
+    }
+
+    /// Proton's event log misses nothing, and Proton asks clients not to walk the tree on a timer.
+    fn full_listing_every(&self, remote: &str) -> Option<Duration> {
+        (!self.is_proton(remote)).then_some(crate::domain::ports::FULL_LISTING_EVERY)
     }
 
     fn folder_tags(

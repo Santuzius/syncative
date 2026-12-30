@@ -16,7 +16,7 @@ use crate::util;
 /// Three jobs:
 ///
 /// 1. `data.sqlite` → `<data_dir>/data.sqlite` (file move).
-/// 2. `proton-session-*.json` → keyring entry per remote, file deleted.
+/// 2. `proton-session-*.json` → keyring entry per remote, file deleted; `proton_session_to_config` moves it on into the rclone config.
 /// 3. `rclone.conf` → keyring entry, file deleted. Hydration to the
 ///    runtime path happens in `main.rs` after this returns; we don't
 ///    write any tokens to the data dir here.
@@ -68,7 +68,7 @@ fn migrate_proton_sessions(legacy: &Path) {
         };
         match std::fs::read_to_string(&path) {
             Ok(body) => {
-                let account = secrets::proton_account(name);
+                let account = super::proton_session_to_config::account(name);
                 match secrets::store(&account, &body) {
                     Ok(()) => {
                         let _ = std::fs::remove_file(&path);
