@@ -42,3 +42,15 @@ What happens when the signer can't be checked, e.g. as their account is gone:
 - **A node key or content** is refused. Whoever made a node key can read what is uploaded with it, and content ends up on the disk. For node keys this is stricter than Proton's SDK on purpose, which uses them and only marks their author as unverified. A folder made by a deleted account therefore still fails, with "can't verify who made a file's or folder's key".
 
 Before that, only the keys of the drive's own address counted, and one item signed with another key failed its folder with "Signature Verification Error: No matching signature". gopenpgp says that only for a signature inside an encrypted message, which here means a name; a detached one, as on a node key, gives "Invalid signature".
+
+## Two formats for file contents
+
+A file keeps the session key it was made with, and every later version of it has to be encrypted with that key. There are two kinds:
+
+- **Old:** a v3 key packet and v1 data packets. Files made by Syncative and by Proton's older apps.
+- **New:** a v6 key packet and v2 data packets with AES-256-GCM, in chunks of 128 KiB. Files made by Proton's newer apps, which use [Proton's SDK](https://github.com/ProtonDriveApps/sdk/blob/main/client/cs/src/Proton.Drive.Sdk/Cryptography/Implementation/RevisionCryptography.cs).
+
+gopenpgp v2 reads both but writes only the old one: with a new key it fails with "error in mdc serialization: bad key length" ([#42](https://github.com/Santuzius/syncative/issues/42)). `encryptBlock` in `src/go/proton/drive/crypto.go` therefore writes the new one through go-crypto.
+
+- **Only the blocks** use the new format. Names, passphrases, extended attributes and block signatures stay in the old one, as in Proton's SDK.
+- **New files** still get an old key. rclone 1.75.0 made its new files with v6 node keys, and Proton's web app [couldn't read them](https://github.com/rclone/rclone/commit/d9aa90335). Proton's own files have a v4 node key.

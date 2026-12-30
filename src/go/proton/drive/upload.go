@@ -684,7 +684,7 @@ func (s *Session) uploadBlocks(
 		sha1Sum.Write(chunk)
 
 		plain := crypto.NewPlainMessage(chunk)
-		encData, err := sessionKey.Encrypt(plain)
+		encData, err := encryptBlock(sessionKey, plain)
 		if err != nil {
 			return nil, 0, nil, "", err
 		}

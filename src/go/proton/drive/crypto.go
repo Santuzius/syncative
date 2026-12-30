@@ -7,12 +7,14 @@ package drive
 // session grow on top of this file.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"io"
 
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
 	"github.com/ProtonMail/go-proton-api"
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 	"github.com/ProtonMail/gopenpgp/v2/helper"
@@ -131,6 +133,37 @@ func getKeyRing(kr, addrKR *crypto.KeyRing, key, passphrase, passphraseSignature
 		return nil, err
 	}
 	return crypto.NewKeyRing(unlockedKey)
+}
+
+// aeadConfig is how Proton's Drive SDK encrypts the blocks of a file in the new format: AES-256-GCM in chunks of 128 KiB.
+var aeadConfig = &packet.Config{
+	DefaultCipher: packet.CipherAES256,
+	AEADConfig:    &packet.AEADConfig{DefaultMode: packet.AEADModeGCM, ChunkSize: 1 << 17},
+}
+
+// encryptBlock encrypts a block of a file with the file's session key, in the format the key is made for. Files of Proton's newer apps have a v6 key; gopenpgp v2 decrypts with it, but its Encrypt takes it for an AES-128 key and fails with "bad key length". See doc/providers/proton.md.
+func encryptBlock(sessionKey *crypto.SessionKey, plain *crypto.PlainMessage) ([]byte, error) {
+	if !sessionKey.V6 {
+		return sessionKey.Encrypt(plain)
+	}
+	var out bytes.Buffer
+	suite := packet.CipherSuite{Cipher: aeadConfig.Cipher(), Mode: aeadConfig.AEAD().Mode()}
+	encrypted, err := packet.SerializeSymmetricallyEncrypted(&out, suite.Cipher, true, suite, sessionKey.Key, aeadConfig)
+	if err != nil {
+		return nil, err
+	}
+	literal, err := packet.SerializeLiteral(encrypted, plain.IsBinary(), plain.Filename, plain.Time)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := literal.Write(plain.GetBinary()); err != nil {
+		return nil, err
+	}
+	// Closes `encrypted` too, which writes the last authentication tag.
+	if err := literal.Close(); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
 }
 
 // decryptBlockIntoBuffer decrypts a downloaded block with its session
