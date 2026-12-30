@@ -15,6 +15,8 @@ use crate::{
 
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 const ISSUES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues");
+/// The README's section on ways to support Syncative.
+const SUPPORT: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "#supporting-syncative");
 
 /// Which part of About shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -439,7 +441,11 @@ fn main<'a>() -> Element<'a, Msg> {
                 link("Report issue", ISSUES)
             ]
             .spacing(ROW_SPACING),
-            page("Open source licenses", Page::Licenses),
+            row![
+                link("Support project", SUPPORT),
+                page("Open source licenses", Page::Licenses),
+            ]
+            .spacing(ROW_SPACING),
         ]
         .spacing(ROW_SPACING),
         copyright,
