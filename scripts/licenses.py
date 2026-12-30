@@ -248,10 +248,10 @@ for kind, name, version, url, part in APPIMAGE_LIBRARIES:
     # Without the rules between the statements.
     add(kind, re.sub(r"^-{10,}$", "", text, flags=re.M), name, version)
 
-versions = {}
+versions, module_dirs = {}, {}
 for line in open(os.path.join(tmp, "go-modules.txt")):
-    path, _, version = line.strip().partition(" ")
-    versions[path] = version
+    if line.strip():
+        path, versions[path], module_dirs[path] = line.rstrip("\n").split(" ", 2)
 go_dirs = dict(line.split(" ", 1) for line in open(os.path.join(tmp, "go-dirs.txt")).read().splitlines() if " " in line)
 # A license file that holds several licenses is one row per license in go.csv, and go-licenses saves no copy of it: show it once, under the first, and read it from the package's own folder.
 seen_go = set()
@@ -262,11 +262,13 @@ for library, _url, kind in csv.reader(open(os.path.join(tmp, "go.csv"))):
     folder = os.path.join(tmp, "go-save", library)
     if not os.path.isdir(folder):
         folder = go_dirs.get(library, "")
-    files = sorted(f for f in os.listdir(folder) if re.match(r"(LICEN[CS]E|COPYING)", f, re.I)) if os.path.isdir(folder) else []
+    # A LICENSE from the module's own folder before any other file go-licenses chose: for Proton's modules it takes COPYING_NOTES.md, which also lists their dependencies.
+    named = lambda pattern, place: [os.path.join(place, f) for f in sorted(os.listdir(place)) if re.match(pattern, f, re.I)] if os.path.isdir(place) else []
+    files = named(r"LICEN[CS]E", folder) or named(r"LICEN[CS]E", module_dirs.get(library, "")) or named(r"COPYING", folder)
     if not files:
         print(f"no license text for {library}", file=sys.stderr)
         continue
-    text = open(os.path.join(folder, files[0]), encoding="utf-8", errors="replace").read()
+    text = open(files[0], encoding="utf-8", errors="replace").read()
     module = max((path for path in versions if library == path or library.startswith(path + "/")), key=len, default="")
     source = go_dirs.get(library) or next((d for path, d in sorted(go_dirs.items()) if path.startswith(library + "/")), "")
     add(kind, text, PORTED.get(library, library), versions.get(module, ""), go_files(source) if source else [], go=True)

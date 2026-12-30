@@ -404,7 +404,8 @@ fn main<'a>() -> Element<'a, Msg> {
         text("© 2026 Alexander Menzel and contributors")
             .size(CAPTION)
             .style(theme::muted),
-        text("Licensed under the GNU GPL, version 3 or later.")
+        // The GPL (section 5d) asks for the note on the warranty and on sharing.
+        text("Licensed under the GNU GPL, version 3 or later: you may share and change Syncative under its terms. It comes with absolutely no warranty.")
             .size(CAPTION)
             .style(theme::muted),
         container(page("License", Page::OwnLicense)).padding(iced::Padding::default().top(6.0)),

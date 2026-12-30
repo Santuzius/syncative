@@ -20,7 +20,7 @@ cd "$REPO/src/go"
 nix-shell -p go go-licenses gcc --run "
   CGO_ENABLED=1 go-licenses report . > '$TMP/go.csv' 2>/dev/null
   CGO_ENABLED=1 go-licenses save . --save_path '$TMP/go-save' 2>/dev/null || true
-  CGO_ENABLED=1 go list -deps -f '{{with .Module}}{{.Path}} {{.Version}}{{end}}' . | sort -u > '$TMP/go-modules.txt'
+  CGO_ENABLED=1 go list -deps -f '{{with .Module}}{{.Path}} {{.Version}} {{.Dir}}{{end}}' . | sort -u > '$TMP/go-modules.txt'
   CGO_ENABLED=1 go list -deps -f '{{.ImportPath}} {{.Dir}}' . > '$TMP/go-dirs.txt'
 "
 python3 "$REPO/scripts/licenses.py" "$TMP" "$RUN $VENV/bin/scancode" > "$TMP/licenses.json"
