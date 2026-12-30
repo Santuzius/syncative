@@ -428,7 +428,7 @@ fn main<'a>() -> Element<'a, Msg> {
         .spacing(14)
         .align_y(Alignment::Center),
         text(format!(
-            "Two-way file sync between folders on {} and Google Drive or Proton Drive.",
+            "Two-way file sync between folders on {} and Google Drive, Proton Drive or Dropbox.",
             crate::util::THIS_DEVICE
         ))
         .size(TEXT),

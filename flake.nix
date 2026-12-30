@@ -1,5 +1,5 @@
 {
-  description = "Syncative — GUI file synchronization client for Google Drive and Proton Drive";
+  description = "Syncative — GUI file synchronization client for Google Drive, Proton Drive and Dropbox";
 
   inputs.nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
   # Builds the source package in two steps, the dependencies and the program, so the dependencies are compiled once per Cargo.lock.
@@ -38,7 +38,7 @@
           ];
 
           options.programs.syncative = {
-            enable = lib.mkEnableOption "Syncative, a file synchronization client for Google Drive and Proton Drive";
+            enable = lib.mkEnableOption "Syncative, a file synchronization client for Google Drive, Proton Drive and Dropbox";
             package = lib.mkOption {
               type = lib.types.package;
               default = self.packages.${pkgs.stdenv.hostPlatform.system}.${if cfg.fromSource then "syncative-source" else "default"};
@@ -64,7 +64,7 @@
                 [Desktop Entry]
                 Type=Application
                 Name=Syncative
-                Comment=Sync local folders with Google Drive or Proton Drive
+                Comment=Sync local folders with Google Drive, Proton Drive or Dropbox
                 Exec=${lib.getExe cfg.package} --hidden
                 Icon=syncative-icon
                 Terminal=false

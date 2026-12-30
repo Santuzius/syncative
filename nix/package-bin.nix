@@ -32,7 +32,7 @@ let
     name = "syncative";
     desktopName = "Syncative";
     genericName = "File Synchronization Client";
-    comment = "Sync local folders with Google Drive or Proton Drive";
+    comment = "Sync local folders with Google Drive, Proton Drive or Dropbox";
     exec = "syncative";
     icon = "syncative-icon";
     categories = [ "Utility" "FileTransfer" "Network" ];
@@ -63,7 +63,7 @@ stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "GUI file synchronization client for Google Drive and Proton Drive";
+    description = "GUI file synchronization client for Google Drive, Proton Drive and Dropbox";
     homepage = "https://github.com/Santuzius/syncative";
     license = lib.licenses.gpl3Plus;
     mainProgram = "syncative";

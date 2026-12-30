@@ -2,7 +2,7 @@
 Type=Application
 Name=Syncative
 GenericName=File Synchronization Client
-Comment=Sync local folders with Google Drive or Proton Drive
+Comment=Sync local folders with Google Drive, Proton Drive or Dropbox
 Exec=syncative
 Icon=syncative-icon
 Terminal=false

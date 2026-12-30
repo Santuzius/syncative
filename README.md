@@ -161,7 +161,7 @@ No global `rustup`, `go`, or system headers are required — everything is pulle
 - **Development:** conventions, testing and more in [doc/](doc/README.md).
 
 ## Used components
-- [rclone](https://rclone.org/) for Google Drive (other rclone-supported providers would be possible, see [Provider Support](https://github.com/Santuzius/syncative/issues/2))
+- [rclone](https://rclone.org/) for Google Drive and Dropbox (other rclone-supported providers would be possible, see [Provider Support](https://github.com/Santuzius/syncative/issues/2))
 - [go-proton-api](https://github.com/ProtonMail/go-proton-api) for Proton Drive
 - [iced](https://iced.rs/) for the GUI, on Android through [iced_android](https://github.com/Santuzius/iced_android)
 

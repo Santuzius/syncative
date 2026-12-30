@@ -1,12 +1,12 @@
 name: syncative
 title: Syncative
-summary: Sync local folders with Google Drive and Proton Drive
+summary: Sync local folders with Google Drive, Proton Drive and Dropbox
 description: |
-  Syncative keeps local folders in sync with Google Drive and Proton Drive, in both directions.
+  Syncative keeps local folders in sync with Google Drive, Proton Drive and Dropbox, in both directions.
 
   - Several folders per account, each mapped to its own place in the cloud, with exclusions for sub-folders or files.
   - Files changed on both sides are not overwritten silently: Syncative asks which version to keep, or keeps both.
-  - Proton Drive runs through Syncative's own end-to-end encrypted client; Google Drive through rclone's Drive backend.
+  - Proton Drive runs through Syncative's own end-to-end encrypted client; Google Drive and Dropbox through rclone.
   - Sign-in data stays in the desktop keyring (Secret Service).
   - Runs in the system tray and syncs on a schedule.
 

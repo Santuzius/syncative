@@ -83,7 +83,7 @@ pub(crate) fn write_at(
     }
     let flag = if start_hidden { " --hidden" } else { "" };
     let content = format!(
-        "[Desktop Entry]\nType=Application\nName=Syncative\nComment=Sync local folders with Google Drive or Proton Drive\nExec={exec}{flag}\nIcon=syncative-icon\nTerminal=false\nHidden={hidden}\nX-GNOME-Autostart-enabled={enabled}\nX-Syncative-Start-Hidden={start_hidden}\n",
+        "[Desktop Entry]\nType=Application\nName=Syncative\nComment=Sync local folders with Google Drive, Proton Drive or Dropbox\nExec={exec}{flag}\nIcon=syncative-icon\nTerminal=false\nHidden={hidden}\nX-GNOME-Autostart-enabled={enabled}\nX-Syncative-Start-Hidden={start_hidden}\n",
         hidden = !enabled,
     );
     // Write next to it and rename, so a crash never leaves a half-written entry that the desktop ignores.

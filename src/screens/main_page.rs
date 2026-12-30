@@ -183,7 +183,7 @@ pub fn empty_state<'a>() -> Element<'a, Msg> {
         column![
             muted_icon(icondata::TbCloudOutline, 56.0),
             text("No remotes yet").size(theme::TITLE),
-            text("Connect a Proton Drive or Google Drive account, then pick the folders to keep in sync.")
+            text("Connect a Google Drive, Proton Drive or Dropbox account, then pick the folders to keep in sync.")
                 .size(TEXT)
                 .style(theme::muted)
                 .align_x(Alignment::Center),
