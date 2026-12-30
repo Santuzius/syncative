@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"encoding/json"
 	"github.com/ProtonMail/go-proton-api"
+	"strconv"
 )
 
 // A server that accepts only the access token "new", like Proton after the old one expired.
@@ -121,5 +123,35 @@ func TestTooManyRequestsGivesUp(t *testing.T) {
 	var apiErr *proton.APIError
 	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusTooManyRequests || requests != busyRetries+1 {
 		t.Fatalf("err = %v, requests = %d", err, requests)
+	}
+}
+
+// A small folder takes one request. A page the server cut below the size asked for isn't the end: the rest of the folder would look deleted to the sync.
+func TestListingEndsAtItsLastPage(t *testing.T) {
+	for _, test := range []struct{ children, pageLimit, requests int }{
+		{children: 0, pageLimit: 150, requests: 1},
+		{children: 49, pageLimit: 150, requests: 1},
+		{children: 50, pageLimit: 150, requests: 2},
+		{children: 180, pageLimit: 150, requests: 2},
+		{children: 220, pageLimit: 100, requests: 3},
+	} {
+		requests := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests++
+			page, _ := strconv.Atoi(r.URL.Query().Get("Page"))
+			links := []any{}
+			for i := page * test.pageLimit; i < min(test.children, (page+1)*test.pageLimit); i++ {
+				links = append(links, map[string]any{"LinkID": strconv.Itoa(i)})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"Code": 1000, "Links": links})
+		}))
+		children, err := ListChildren(context.Background(), Auth{HostURL: server.URL}, "share", "folder")
+		server.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(children) != test.children || requests != test.requests {
+			t.Errorf("%d children in pages of %d: got %d in %d requests, want %d", test.children, test.pageLimit, len(children), requests, test.requests)
+		}
 	}
 }

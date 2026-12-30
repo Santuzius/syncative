@@ -4,7 +4,6 @@ package extras
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 
@@ -14,42 +13,29 @@ import (
 // childrenPageSize is the largest page the children endpoint returns, as upstream's ListChildren uses it.
 const childrenPageSize = 150
 
-// Child is a link of a folder listing with its active revision's encrypted extended attributes ("" when the listing has none), which upstream's Link drops.
+// lastPageBelow: a page with fewer links is a folder's last one. Proton's web client asks for pages of 50 and takes a shorter one as the last (useLinksListingHelpers.tsx in github.com/ProtonMail/WebClients), so the server fills pages at least that far. A page between that and childrenPageSize could also be one the server cut to a lower limit; ending there would make the sync take the rest of the folder for deleted.
+const lastPageBelow = 50
+
+// Child is a link of a folder listing with its active revision's encrypted extended attributes ("" when it has none), which upstream's Link drops. The listing gives them on the link, not in the revision, as Proton's web client reads them (packages/shared/lib/interfaces/drive/link.ts in github.com/ProtonMail/WebClients).
 type Child struct {
 	Link
 	XAttr string
 }
 
-// ListChildren lists every child of folder `linkID`, all states included, like upstream's ListChildren with showAll.
+// ListChildren lists every child of folder `linkID`, all states included, like upstream's ListChildren with showAll. Upstream always asks for pages until an empty one, which nearly doubles the time of a small folder's listing.
 func ListChildren(ctx context.Context, auth Auth, shareID, linkID string) ([]Child, error) {
 	var out []Child
 	for page := 0; ; page++ {
-		var raw struct {
-			Links []json.RawMessage
+		var res struct {
+			Links []Child
 		}
 		path := "/drive/shares/" + shareID + "/folders/" + linkID + "/children?ShowAll=1&PageSize=" + strconv.Itoa(childrenPageSize) + "&Page=" + strconv.Itoa(page)
-		if err := do(ctx, auth, "GET", path, nil, &raw); err != nil {
+		if err := do(ctx, auth, "GET", path, nil, &res); err != nil {
 			return nil, err
 		}
-		if len(raw.Links) == 0 {
+		out = append(out, res.Links...)
+		if len(res.Links) < lastPageBelow {
 			return out, nil
-		}
-		for _, r := range raw.Links {
-			var child Child
-			if err := json.Unmarshal(r, &child.Link); err != nil {
-				return nil, fmt.Errorf("decode link: %w", err)
-			}
-			var extra struct {
-				FileProperties *struct {
-					ActiveRevision struct {
-						XAttr *string
-					}
-				}
-			}
-			if err := json.Unmarshal(r, &extra); err == nil && extra.FileProperties != nil && extra.FileProperties.ActiveRevision.XAttr != nil {
-				child.XAttr = *extra.FileProperties.ActiveRevision.XAttr
-			}
-			out = append(out, child)
 		}
 	}
 }

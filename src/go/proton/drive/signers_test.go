@@ -134,10 +134,19 @@ func (f *sharedFolder) fileJSON(t *testing.T, signer string) map[string]any {
 	if signer != "" {
 		email = signer
 	}
+	node := proton.Link{NodeKey: nodeKey, NodePassphrase: passphrase, NodePassphraseSignature: signature}
+	nodeKR, err := node.GetKeyRing(f.rootKR, signerKR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var revision extras.CommitRevisionReq
+	if err := extras.SetCommitRevisionXAttr(&revision, signerKR, nodeKR, &extras.RevisionXAttrCommon{Size: 42}); err != nil {
+		t.Fatal(err)
+	}
 	return map[string]any{
 		"LinkID": "id " + signer, "ParentLinkID": "root", "Type": proton.LinkTypeFile, "State": proton.LinkStateActive,
 		"Name": name, "NameSignatureEmail": email,
-		"NodeKey": nodeKey, "NodePassphrase": passphrase, "NodePassphraseSignature": signature, "SignatureEmail": email,
+		"NodeKey": nodeKey, "NodePassphrase": passphrase, "NodePassphraseSignature": signature, "SignatureEmail": email, "XAttr": revision.XAttr,
 		"FileProperties": map[string]any{"ActiveRevision": map[string]any{"ID": "rev " + signer, "SignatureEmail": email}},
 	}
 }
@@ -180,6 +189,20 @@ func TestListingHoldsItemsOfEverySigner(t *testing.T) {
 	}
 	if n := f.lookups.Load(); n != 2 {
 		t.Errorf("%d key lookups for two other accounts and two listings", n)
+	}
+}
+
+// Reading the sizes of a listed folder's files costs no request per file: the listing has their attributes. The test server refuses the revision requests.
+func TestListingHoldsTheAttributes(t *testing.T) {
+	f := newSharedFolder(t, driveAddress, colleague)
+	for _, signer := range []string{driveAddress, colleague} {
+		attrs, err := f.Attrs(context.Background(), f.item(t, signer))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if attrs.Size != 42 {
+			t.Errorf("size %d of the file by %q", attrs.Size, signer)
+		}
 	}
 }
 

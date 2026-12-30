@@ -52,6 +52,13 @@ What happens when the signer can't be checked, e.g. as their account is gone:
 
 Before that, only the keys of the drive's own address counted, and one item signed with another key failed its folder with "Signature Verification Error: No matching signature". gopenpgp says that only for a signature inside an encrypted message, which here means a name; a detached one, as on a node key, gives "Invalid signature".
 
+## Listing a folder
+
+`ListChildren` in `src/go/proton/extras/links.go` asks for `GET /drive/shares/<share>/folders/<link>/children`.
+
+- **Sizes and times** are in each file's extended attributes, which the listing gives as `XAttr` on the link itself. The single-revision request gives the same text in the revision. Up to 0.31.0 Syncative looked for it in the listing's `ActiveRevision`, never found it and sent a request per file.
+- **The last page:** a page with fewer than 50 links ends the listing, without asking for another one. Proton's web client asks for pages of 50 and ends the same way. Syncative asks for 150, but doesn't take a page of 50 to 149 as the last: if Proton ever lowered its limit, the rest of the folder would look deleted to the sync.
+
 ## Two formats for file contents
 
 A file keeps the session key it was made with, and every later version of it has to be encrypted with that key. There are two kinds:

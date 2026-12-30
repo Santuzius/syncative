@@ -73,8 +73,8 @@ public final class NetworkDriveProvider extends DocumentsProvider {
             Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED, Document.COLUMN_FLAGS,
     };
 
-    /** How long a listing may take before the answer is "loading" and the list follows through notifyChange. */
-    private static final long LIST_WAIT_MILLIS = 500;
+    /** How long a listing may take before the answer is "loading" and the list follows through notifyChange. Android's Files app shows an empty page until the answer comes, but "No items" with a "loading" one; it asks a provider one thing at a time, so a longer wait would hold up going back. */
+    private static final long LIST_WAIT_MILLIS = 2000;
 
     private final ExecutorService listings = Executors.newCachedThreadPool();
     /** Folders being listed in the background. */
@@ -311,6 +311,7 @@ public final class NetworkDriveProvider extends DocumentsProvider {
     private static Cursor loadingCursor(MatrixCursor cursor) {
         Bundle extras = new Bundle();
         extras.putBoolean(DocumentsContract.EXTRA_LOADING, true);
+        extras.putString(DocumentsContract.EXTRA_INFO, "Loading…");
         cursor.setExtras(extras);
         return cursor;
     }
