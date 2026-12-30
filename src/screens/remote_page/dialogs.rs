@@ -260,9 +260,14 @@ fn add_folder_form<'a>(
         .into()
     };
     let local_example = if cfg!(target_os = "android") {
-        "e.g. /storage/emulated/0/Documents"
+        "/storage/emulated/0/Scans"
     } else {
         "e.g. /home/you/Documents/Scans"
+    };
+    let remote_example = if compact {
+        "empty = whole drive"
+    } else {
+        "e.g. Documents/Scans (empty = whole drive)"
     };
 
     let local_field = field(
@@ -292,7 +297,7 @@ fn add_folder_form<'a>(
     col = col.push(field(
         format!("On {}", remote.name),
         row![
-            text_input("e.g. Documents/Scans (empty = whole drive)", draft_remote)
+            text_input(remote_example, draft_remote)
                 .on_input(Msg::DraftRemotePathChanged)
                 .on_submit_maybe(can_add.then_some(Msg::AddSyncDir))
                 .padding(7)

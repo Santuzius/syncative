@@ -398,7 +398,7 @@ pub fn view(draft: &Draft, beta: bool) -> Element<'_, Msg> {
                 row![
                     input(
                         if cfg!(target_os = "android") {
-                            "/storage/emulated/0/Backup"
+                            "folder path"
                         } else {
                             "/media/disk/Backup"
                         },
@@ -442,7 +442,7 @@ pub fn view(draft: &Draft, beta: bool) -> Element<'_, Msg> {
                 body = body.push(field(
                     "Mailbox password",
                     input(
-                        "only if the account uses two passwords",
+                        "only with two passwords",
                         &draft.mailbox_pass,
                         Msg::MailboxPassChanged,
                     )
@@ -450,11 +450,7 @@ pub fn view(draft: &Draft, beta: bool) -> Element<'_, Msg> {
                 ));
                 body = body.push(field(
                     "2FA code",
-                    input(
-                        "only if two-factor authentication is on",
-                        &draft.totp,
-                        Msg::TotpChanged,
-                    ),
+                    input("only with 2FA turned on", &draft.totp, Msg::TotpChanged),
                 ));
                 body = body.push(hint(
                     "With 2FA enabled, Proton eventually expires the session and Syncative can't renew it on its own (the code is single-use). You'll then be asked to sign in again.",
@@ -486,11 +482,7 @@ pub fn view(draft: &Draft, beta: bool) -> Element<'_, Msg> {
             ));
             body = body.push(field(
                 "2FA code",
-                input(
-                    "only if two-factor authentication is on",
-                    &draft.totp,
-                    Msg::TotpChanged,
-                ),
+                input("only with 2FA turned on", &draft.totp, Msg::TotpChanged),
             ));
         }
         Some(p) if p.is_koofr() => {
@@ -545,7 +537,7 @@ pub fn view(draft: &Draft, beta: bool) -> Element<'_, Msg> {
                 body = body.push(field(
                     "Client ID",
                     input(
-                        "…apps.googleusercontent.com",
+                        "…googleusercontent.com",
                         &draft.client_id,
                         Msg::ClientIdChanged,
                     ),

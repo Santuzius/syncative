@@ -165,7 +165,7 @@ pub(super) fn exclusion_panel<'a>(
     let sd_id = sd.id;
     let can_add = !draft.trim().is_empty();
     let form = row![
-        text_input("Sub-folder or file to exclude, e.g. Videos/Raw", draft)
+        text_input("e.g. Videos/Raw", draft)
             .on_input(move |s| Msg::DraftExclusionChanged(sd_id, s))
             .on_submit_maybe(can_add.then_some(Msg::AddExclusion(sd_id)))
             .padding(6)
