@@ -1,5 +1,5 @@
 # Licensing
-Copyright © 2022-2024 Hunter Wittenborn, © 2026 Alexander Menzel
+Copyright © 2022-2024 Hunter Wittenborn, © 2026 Alexander Menzel and contributors
 
 The default license for this repository is the [GNU GPL](./LICENSE), version 3 or (at your option) any later version. It also covers Syncative as a whole, such as the app you download.
 

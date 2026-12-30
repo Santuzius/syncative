@@ -401,7 +401,7 @@ fn main<'a>() -> Element<'a, Msg> {
         text("© 2022–2024 Hunter Wittenborn (original project name: Celeste)")
             .size(CAPTION)
             .style(theme::muted),
-        text("© 2026 Alexander Menzel")
+        text("© 2026 Alexander Menzel and contributors")
             .size(CAPTION)
             .style(theme::muted),
         text("Licensed under the GNU GPL, version 3 or later.")
