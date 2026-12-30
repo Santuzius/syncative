@@ -31,7 +31,7 @@ Two-way file sync between folders on your Linux computer or Android phone and Go
 3. **Add a remote:** click *Add remote* and choose the provider.
    - **Proton Drive:** click *Connect* and sign in on Proton's page in your browser.
    - **Google Drive:** needs an OAuth client ID of your own. Just follow the guide, it will take a few minutes.
-   - **Dropbox:**
+   - **Dropbox**
    - Some providers are also available as beta features 🧪. Check *Preferences* -> *Beta features* to enable them. Currently available as beta:
      - **OneDrive** 🧪
      - **MEGA** 🧪
