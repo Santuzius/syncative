@@ -23,8 +23,8 @@ let
   protonApi = fetchFromGitHub {
     owner = "ProtonMail";
     repo = "go-proton-api";
-    rev = "79fbe0626d9b737a5a2b447e1f66e4bee4717763";
-    hash = "sha256-4avLvz4a6m1MTmwULFDkZiPydJNWPe4HFD6vZNJIQqA=";
+    rev = "5efde1c630f53e479ef724f879ba213a895123d2";
+    hash = "sha256-8ep3tbVbsM8SmfcGGtnOlE3qS/gmJlbXuuyDm+EqfhM=";
   };
 
   fullSrc = runCommand "syncative-source-${version}" { } ''
@@ -41,7 +41,7 @@ let
       inherit version;
       src = fullSrc;
       modRoot = "src/go";
-      vendorHash = "sha256-bOYdpvhFykqEjwx8VYi74DS93PjBiFodQokngSA8SIg=";
+      vendorHash = "sha256-TU0JjMJSKUmAcEuXnKC2GLr70cteOvoK53vlSPRNeQM=";
     }).goModules;
 
   # Shared by the dependency build and the package, so the package can reuse the dependencies' target directory.
