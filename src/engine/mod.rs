@@ -83,7 +83,7 @@ pub enum Command {
     AdaptiveIntervals(bool),
     /// Whether the device has a network that reaches the internet, as the platform reports it. While it hasn't, folders show Offline, and a remote that is due only makes the platform check again (see [`crate::services::network::recheck`]). Once it is back, everything syncs right away.
     Online(bool),
-    /// Upload the shared files queued in this folder of `uploads/` (see [`crate::services::share::queue_upload`]) in the background, whether the remote is paused or not.
+    /// Upload the shared files queued in this folder of `uploads/` (see [`crate::services::share::queue_upload`]) in the background, whether the remote is paused or not. Into a folder synced both ways they go as a change of its mode does: the folder syncs, gets the files, and syncs again, which uploads them.
     Upload(std::path::PathBuf),
 }
 
@@ -151,6 +151,8 @@ pub(crate) enum Input {
         file: std::path::PathBuf,
         result: Result<String, self::core::UploadFailure>,
     },
+    /// A pass put a shared file into its synced folder, or couldn't.
+    Shared(self::pass::Shared),
     /// A network drive started moving a file (see [`network_drive::watch_activity`]): ask the drives for their transfers until they are idle again.
     DriveActivity,
 }
@@ -188,7 +190,7 @@ pub struct Snapshot {
     pub conflicts_version: u64,
     /// Bumped when a pass ends.
     pub passes_finished: u64,
-    /// Folders whose new choices wait for a pass (see [`Command::Apply`]).
+    /// Folders whose new choices or shared files wait for a pass (see [`Command::Apply`] and [`Command::Upload`]).
     pub applying: HashSet<SyncDirId>,
     /// The device has no network (see [`Command::Online`]); nothing is scheduled until it has.
     pub offline: bool,

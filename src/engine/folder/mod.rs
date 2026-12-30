@@ -29,6 +29,7 @@ mod editor_temp;
 pub mod local_names;
 mod mega_crc;
 pub mod nomedia;
+pub(crate) mod place;
 mod planner;
 mod remote_view;
 mod snapshot;

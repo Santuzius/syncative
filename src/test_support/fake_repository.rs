@@ -23,6 +23,7 @@ pub struct FakeRepo {
     pub sync_dirs: Mutex<Vec<SyncDir>>,
     /// Hidden folders, the same for every sync_dir.
     pub hidden: Mutex<Vec<String>>,
+    pub exclusions: Mutex<Vec<SyncDirExclusion>>,
     pub cursors: Mutex<HashMap<SyncDirId, RemoteCursor>>,
     /// Nested filters, the same for every sync_dir.
     pub nested_filters: Mutex<HashMap<SyncDirId, NestedFilter>>,
@@ -38,6 +39,7 @@ impl FakeRepo {
             remotes: Mutex::new(vec![]),
             sync_dirs: Mutex::new(vec![]),
             hidden: Mutex::new(vec![]),
+            exclusions: Mutex::new(vec![]),
             cursors: Mutex::new(HashMap::new()),
             nested_filters: Mutex::new(HashMap::new()),
             rows_mode: Mutex::new(None),
@@ -332,15 +334,30 @@ impl Repository for FakeRepo {
     }
     fn list_exclusions(
         &self,
-        _sd: SyncDirId,
+        sd: SyncDirId,
     ) -> BoxFuture<'_, Result<Vec<SyncDirExclusion>, RepositoryError>> {
-        Box::pin(async { Ok(vec![]) })
+        let exclusions = self
+            .exclusions
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e.sync_dir_id == sd)
+            .cloned()
+            .collect();
+        Box::pin(async { Ok(exclusions) })
     }
     fn insert_exclusion(
         &self,
-        _sd: SyncDirId,
-        _remote_path: String,
+        sync_dir_id: SyncDirId,
+        remote_path: String,
     ) -> BoxFuture<'_, Result<(), RepositoryError>> {
+        let mut exclusions = self.exclusions.lock().unwrap();
+        let id = SyncDirExclusionId(exclusions.len() as i32 + 1);
+        exclusions.push(SyncDirExclusion {
+            id,
+            sync_dir_id,
+            remote_path,
+        });
         Box::pin(async { Ok(()) })
     }
     fn delete_exclusion(

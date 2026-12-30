@@ -32,7 +32,8 @@ use crate::{
 use super::{
     CASE_LINE_PREFIX, CONFLICT_LINE_PREFIXES, Cadence, Command, Input, LINK_LINE_PREFIX, LogLine,
     Logs, MAX_LOG_LINES, NESTED_LINE_PREFIX, PassEnd, PassVerdict, Snapshot, UploadStatus,
-    network_drive, pass::Pass,
+    network_drive,
+    pass::{Pass, Shared},
 };
 
 /// Tries per shared file before it is given up, not counting those that failed for want of a connection or a sign-in.
@@ -68,6 +69,10 @@ struct UploadJob {
     error: Option<String>,
     /// Not tried again before.
     retry_at: Option<Instant>,
+    /// Handed to the running pass, which puts its files into their synced folder; nothing else touches them until it ends.
+    in_pass: bool,
+    /// Goes up on its own although a synced folder holds its target, as that folder couldn't take it.
+    direct: bool,
     /// Set when its remote is deleted.
     cancel: Cancel,
 }
@@ -218,6 +223,7 @@ impl Core {
             Input::PassFinished(id, end) => self.finish_pass(id, end),
             Input::Usage(id, usage) => self.record_usage(id, usage),
             Input::Uploaded { dir, file, result } => self.uploaded(&dir, file, result),
+            Input::Shared(shared) => self.shared(shared),
             Input::DriveActivity => {
                 self.drive_idle_checks = Some(0);
                 self.next_drive_check = Instant::now();
@@ -780,7 +786,20 @@ impl Core {
         }
         // Folders after the first would show Offline from the last pass until their turn.
         self.state.back_online(Some(id));
+        let targets: Vec<Option<SyncDirId>> = self
+            .uploads
+            .iter()
+            .map(|j| self.sync_dir_for(j).filter(|_| j.upload.remote_id == id))
+            .collect();
+        let mut shares = Vec::new();
+        for (job, target) in self.uploads.iter_mut().zip(targets) {
+            if let Some(target) = target {
+                job.in_pass = true;
+                shares.push((target, job.upload.clone()));
+            }
+        }
         let events = self.tx.clone();
+        let shared = self.tx.clone();
         let pass = Pass {
             remote_id: id,
             repo: self.repo.clone(),
@@ -791,6 +810,10 @@ impl Core {
             resolutions: self.resolutions.get(&id).cloned().unwrap_or_default(),
             emit: Arc::new(move |event| {
                 let _ = events.send(Input::Event(event));
+            }),
+            shares,
+            shared: Arc::new(move |file| {
+                let _ = shared.send(Input::Shared(file));
             }),
         };
         let done = self.tx.clone();
@@ -817,6 +840,23 @@ impl Core {
             *started = false;
             !applied
         });
+        let stopped = self.offline
+            || self.state.needs_reauth(id)
+            || self
+                .cancel_flags
+                .get(&id)
+                .is_some_and(|flag| flag.load(Ordering::Acquire));
+        for job in self.uploads.iter_mut().filter(|j| j.upload.remote_id == id) {
+            // Still there: the pass didn't get its folder synced. After a few of those the files go up on their own.
+            if std::mem::take(&mut job.in_pass) && !job.direct && !stopped {
+                job.tries += 1;
+                job.error = Some("its folder couldn't be synced".to_owned());
+                if job.tries >= UPLOAD_TRIES {
+                    job.direct = true;
+                    job.tries = 0;
+                }
+            }
+        }
         // A pass cut off by the network leaves its folders Offline, not Waiting, also those it didn't get to.
         if self.unreachable.remove(&id) {
             self.state.remote_went_offline(id);
@@ -1112,7 +1152,12 @@ impl Core {
             log_versions: self.log_versions.clone(),
             conflicts_version: self.conflicts_version,
             passes_finished: self.passes_finished,
-            applying: self.applying.keys().copied().collect(),
+            applying: self
+                .applying
+                .keys()
+                .copied()
+                .chain(self.uploads.iter().filter_map(|j| self.sync_dir_for(j)))
+                .collect(),
             offline: self.offline,
             usage: self.usage.clone(),
             uploads: self.upload_status(),
@@ -1152,15 +1197,62 @@ impl Core {
             share::discard(dir);
             return;
         }
-        self.uploads.push(UploadJob {
+        let remote_id = upload.remote_id;
+        let job = UploadJob {
             upload,
             active: false,
             tries: 0,
             name: None,
             error: None,
             retry_at: None,
+            in_pass: false,
+            direct: false,
             cancel: Arc::new(AtomicBool::new(false)),
-        });
+        };
+        let into_folder = self.sync_dir_for(&job).is_some();
+        self.uploads.push(job);
+        if into_folder {
+            self.sync_now(remote_id);
+        }
+    }
+
+    /// The synced folder that takes the job's files and uploads them with its next pass: the innermost one syncing both ways around their target. `None` when they go up on their own: no such folder (a cloud backup would hold files its user didn't put there, a local backup uploads nothing, a network drive has no copies), a paused remote, which has no passes, or a folder that couldn't take them.
+    fn sync_dir_for(&self, job: &UploadJob) -> Option<SyncDirId> {
+        let upload = &job.upload;
+        let paused = !self
+            .remotes
+            .iter()
+            .any(|r| r.id == upload.remote_id && r.policy.enabled);
+        if job.direct || job.active || job.name.is_some() || paused {
+            return None;
+        }
+        self.sync_dirs
+            .iter()
+            .filter(|d| d.remote_id == upload.remote_id && d.mode == SyncMode::TwoWay)
+            .filter(|d| {
+                d.remote_path.is_empty() || crate::util::is_under(&upload.folder, &d.remote_path)
+            })
+            .max_by_key(|d| d.remote_path.len())
+            .map(|d| d.id)
+    }
+
+    /// A shared file is in its synced folder, whose settings stay locked until the pass has uploaded it, or it goes up on its own.
+    fn shared(&mut self, shared: Shared) {
+        let Some(index) = self.uploads.iter().position(|j| j.upload.dir == shared.dir) else {
+            return;
+        };
+        let job = &mut self.uploads[index];
+        if shared.result.is_err() {
+            (job.direct, job.tries, job.error) = (true, 0, None);
+            return;
+        }
+        job.upload.files.retain(|f| *f != shared.file);
+        let remote_id = job.upload.remote_id;
+        if job.upload.files.is_empty() {
+            share::discard(&shared.dir);
+            self.uploads.remove(index);
+        }
+        self.applying.insert(shared.sync_dir_id, (remote_id, true));
     }
 
     /// Whether uploads to the remote can go ahead: online and signed in.
@@ -1169,7 +1261,7 @@ impl Core {
     }
 
     /// Start the next file for every remote that has shared files waiting and none going up.
-    fn start_uploads(&mut self, now: Instant) {
+    pub(super) fn start_uploads(&mut self, now: Instant) {
         let busy: HashSet<RemoteId> = self
             .uploads
             .iter()
@@ -1179,6 +1271,9 @@ impl Core {
         let mut started = HashSet::new();
         for i in 0..self.uploads.len() {
             let id = self.uploads[i].upload.remote_id;
+            if self.uploads[i].in_pass || self.sync_dir_for(&self.uploads[i]).is_some() {
+                continue;
+            }
             if busy.contains(&id) || started.contains(&id) || !self.can_upload(id) {
                 continue;
             }

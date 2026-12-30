@@ -2,6 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
     sync::{Arc, atomic::Ordering},
     time::Instant,
 };
@@ -11,10 +12,11 @@ use crate::{
         events::SyncEvent,
         ports::{BackendClient, Cancel, Repository},
         remote::RemoteId,
-        sync::{ModeChange, Resolution, SyncDir, SyncDirId},
+        sync::{ModeChange, Resolution, SyncDir, SyncDirId, SyncMode},
     },
-    engine::folder::{self, Outcome},
+    engine::folder::{self, Outcome, place::place_shared},
     infrastructure::{errors::RATE_LIMIT_MARKERS, stderr_capture::CaptureHandle},
+    services::share,
 };
 
 /// Aggregate outcome across every sync_dir of one remote's pass. The scheduler uses this to drive linear backoff on provider rate-limits.
@@ -55,6 +57,20 @@ pub(crate) struct Pass {
     /// The user's conflict choices for this pass.
     pub resolutions: HashMap<SyncDirId, Vec<Resolution>>,
     pub emit: Arc<dyn Fn(SyncEvent) + Send + Sync>,
+    /// Shared files to put into the remote's folders, each into the folder given (see [`place_shares`]).
+    pub shares: Vec<(SyncDirId, share::Upload)>,
+    pub shared: Arc<dyn Fn(Shared) + Send + Sync>,
+}
+
+/// What became of a shared file the pass was to put into a synced folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Shared {
+    /// Its upload's folder, see [`share::Upload::dir`].
+    pub dir: PathBuf,
+    pub file: PathBuf,
+    pub sync_dir_id: SyncDirId,
+    /// Why it couldn't be put there; it then goes up on its own.
+    pub result: Result<(), String>,
 }
 
 impl Pass {
@@ -68,6 +84,8 @@ impl Pass {
             cancel,
             resolutions,
             emit,
+            mut shares,
+            shared,
         } = self;
         let mut remote = match repo.find_remote(remote_id).await {
             Ok(Some(r)) => r,
@@ -136,6 +154,34 @@ impl Pass {
                         drop_change(&*repo, &sd, change, &emit);
                     }
                 }
+                // Shared files likewise come in between two syncs of the folder: the first brings the names on both sides level, the second uploads the files. They stay queued when the first didn't get through.
+                let here: Vec<share::Upload> = shares
+                    .extract_if(.., |(id, _)| *id == sd.id)
+                    .map(|(_, upload)| upload)
+                    .collect();
+                if !here.is_empty()
+                    && matches!(outcome, Outcome::Synced | Outcome::Incomplete)
+                    && !cancel.load(Ordering::Acquire)
+                {
+                    let place = |file: &Path, folder: &str| {
+                        if sd.mode != SyncMode::TwoWay {
+                            return Err("the folder's mode changed".to_owned());
+                        }
+                        place_shared(
+                            file,
+                            folder,
+                            &remote,
+                            &sd,
+                            &all_sync_dirs,
+                            &*repo,
+                            &*backend,
+                            &cancel,
+                        )
+                    };
+                    if place_shares(here, &sd, place, &emit, &*shared) {
+                        outcome = run(&sd);
+                    }
+                }
                 match outcome {
                     Outcome::Synced | Outcome::Incomplete => {
                         synced.insert(sd.id);
@@ -161,6 +207,46 @@ impl Pass {
         .await
         .unwrap_or(PassEnd::without_folders(PassVerdict::Aborted))
     }
+}
+
+/// Copy the files of `uploads` into `sd` with `place` and report each. Returns whether any got there. A file that did is off its upload's list on disk at once, so a restart doesn't copy it again.
+fn place_shares(
+    uploads: Vec<share::Upload>,
+    sd: &SyncDir,
+    place: impl Fn(&Path, &str) -> Result<PathBuf, String>,
+    emit: &impl Fn(SyncEvent),
+    shared: &dyn Fn(Shared),
+) -> bool {
+    let mut any = false;
+    for mut upload in uploads {
+        for file in upload.files.clone() {
+            let result = match place(&file, &upload.folder) {
+                Ok(target) => {
+                    any = true;
+                    upload.files.retain(|f| *f != file);
+                    share::file_done(&upload, &file);
+                    let target = crate::util::fmt_home(&target.to_string_lossy());
+                    emit_line(sd, tr::tr!("Shared file saved as '{}'.", target), emit);
+                    Ok(())
+                }
+                Err(err) => {
+                    eprintln!(
+                        "syncative: couldn't put the shared file {} into {}, uploading it on its own: {err}",
+                        file.display(),
+                        sd.local_path
+                    );
+                    Err(err)
+                }
+            };
+            shared(Shared {
+                dir: upload.dir.clone(),
+                file,
+                sync_dir_id: sd.id,
+                result,
+            });
+        }
+    }
+    any
 }
 
 /// Make the pending `change` the folder's mode and switch (see [`SyncDir::pending`]) and say so in its log. If the database refuses, the folder keeps its mode, and the change is dropped as after a failed pass.
@@ -219,7 +305,6 @@ fn emit_line(sd: &SyncDir, text: String, emit: &impl Fn(SyncEvent)) {
 mod tests {
     use super::*;
     use crate::{
-        domain::sync::SyncMode,
         infrastructure::stderr_capture,
         test_support::{
             FakeBackend, FakeRepo, TempDir, remote, remote_item, sync_dir, touch_mtime,
@@ -269,6 +354,8 @@ mod tests {
             cancel: Cancel::default(),
             resolutions: HashMap::new(),
             emit: Arc::new(|_| {}),
+            shares: Vec::new(),
+            shared: Arc::new(|_| {}),
         }
         .run()
         .await

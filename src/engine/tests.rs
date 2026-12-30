@@ -725,6 +725,100 @@ async fn shared_files_go_up_one_by_one_under_free_names_and_show_on_the_remote()
     assert!(!dir.exists());
 }
 
+/// The remote paths uploaded so far, in order; nothing may have been downloaded.
+fn uploaded_paths(rig: &Rig) -> Vec<String> {
+    assert!(rig.backend.copy_to_local_calls.lock().unwrap().is_empty());
+    let calls = rig.backend.copy_to_remote_calls.lock().unwrap();
+    calls.iter().map(|(_, to)| to.clone()).collect()
+}
+
+#[tokio::test]
+async fn a_file_shared_into_a_synced_folder_goes_up_with_its_next_sync() {
+    let mut rig = rig().await;
+    let data = TempDir::new("engine-upload");
+    let dir = queued_upload(&data, R1, "a/Inbox", &["x.txt", "y.txt"]);
+    rig.send(Command::Upload(dir.clone())).await;
+    // Locked, and not uploaded on its own next to the pass.
+    assert!(rig.snap().applying.contains(&D1));
+    rig.core.start_due(Instant::now());
+    assert!(!rig.snap().uploads[&R1].active);
+    rig.settle().await;
+
+    let inbox = rig._dirs[0].path.join("Inbox");
+    assert_eq!(std::fs::read(inbox.join("x.txt")).unwrap(), b"x.txt");
+    assert_eq!(uploaded_paths(&rig), ["a/Inbox/x.txt", "a/Inbox/y.txt"]);
+    // One sync before the files came in, one after.
+    let lists = rig.backend.list_calls.lock().unwrap().clone();
+    assert_eq!(lists.iter().filter(|path| *path == "a").count(), 2);
+    let snap = rig.snap();
+    assert!(snap.uploads.is_empty() && snap.applying.is_empty());
+    assert!(!dir.exists());
+}
+
+#[tokio::test]
+async fn only_a_folder_synced_both_ways_takes_shared_files() {
+    use crate::domain::sync::SyncMode;
+    for mode in [SyncMode::Upload, SyncMode::Download, SyncMode::NetworkDrive] {
+        let mut rig = rig().await;
+        let data = TempDir::new("engine-upload");
+        rig.repo.sync_dirs.lock().unwrap()[0].mode = mode;
+        rig.send(Command::Reload).await;
+        rig.send(Command::Upload(queued_upload(&data, R1, "a", &["x.txt"])))
+            .await;
+        assert!(rig.snap().syncing.is_empty() && rig.snap().applying.is_empty());
+        rig.core.start_uploads(Instant::now());
+        assert!(rig.snap().uploads[&R1].active, "{mode:?}");
+        rig.next_upload().await;
+        assert_eq!(uploaded_paths(&rig), ["a/x.txt"]);
+        assert!(!rig._dirs[0].path.join("x.txt").exists());
+    }
+}
+
+#[tokio::test]
+async fn shared_files_wait_for_a_sync_that_gets_through_and_then_go_up_on_their_own() {
+    let mut rig = rig().await;
+    let data = TempDir::new("engine-upload");
+    let dir = queued_upload(&data, R1, "a", &["x.txt"]);
+    rig.backend
+        .set_list("a", Err("internal server error".to_owned()));
+    rig.send(Command::Upload(dir.clone())).await;
+    for tries in 1..=super::core::UPLOAD_TRIES {
+        rig.settle().await;
+        assert!(!rig._dirs[0].path.join("x.txt").exists());
+        let waits = tries < super::core::UPLOAD_TRIES;
+        assert_eq!(rig.snap().applying.contains(&D1), waits);
+        assert!(rig.snap().uploads[&R1].error.is_some());
+        if waits {
+            rig.send(Command::SyncNow(R1)).await;
+        }
+    }
+    rig.backend.set_list("a", Ok(vec![]));
+    rig.core.start_uploads(Instant::now());
+    rig.next_upload().await;
+    assert_eq!(uploaded_paths(&rig), ["a/x.txt"]);
+    assert!(!dir.exists());
+}
+
+#[tokio::test]
+async fn a_shared_file_the_folder_leaves_out_goes_up_on_its_own() {
+    use crate::domain::ports::Repository;
+    let mut rig = rig().await;
+    let data = TempDir::new("engine-upload");
+    rig.repo
+        .insert_exclusion(D1, "Videos".to_owned())
+        .await
+        .unwrap();
+    let dir = queued_upload(&data, R1, "a/Videos", &["x.txt"]);
+    rig.send(Command::Upload(dir.clone())).await;
+    rig.settle().await;
+    assert!(!rig._dirs[0].path.join("Videos").exists());
+    assert!(rig.snap().applying.is_empty());
+    rig.core.start_uploads(Instant::now());
+    rig.next_upload().await;
+    assert_eq!(uploaded_paths(&rig), ["a/Videos/x.txt"]);
+    assert!(!dir.exists());
+}
+
 #[tokio::test]
 async fn a_failing_shared_file_is_tried_again_later_and_then_given_up() {
     let mut rig = rig().await;

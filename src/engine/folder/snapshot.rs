@@ -55,15 +55,22 @@ pub(super) struct Snapshot {
     pub case: CaseNames,
 }
 
-impl Snapshot {
-    pub(super) fn build(
-        remote: &Remote,
+/// What a sync folder leaves out: sub-folders synced on their own, the user's exclusions, and the `.nomedia` files of hidden folders.
+pub(super) struct LeftOut {
+    /// Absolute local paths, see [`path_is_excluded`].
+    pub local_prefixes: Vec<String>,
+    /// Remote paths, each both relative to the sync folder and absolute.
+    pub remote_prefixes: Vec<String>,
+    /// See [`Snapshot::undecided_nested`].
+    pub undecided_nested: usize,
+}
+
+impl LeftOut {
+    pub(super) fn load(
         sync_dir: &SyncDir,
         repo: &dyn Repository,
-        client: &dyn BackendClient,
         all_sync_dirs: &[SyncDir],
-        cancel: &Cancel,
-    ) -> Result<Self, String> {
+    ) -> Self {
         // Auto-exclusion is keyed off remote-tree descendancy only: when
         // another sync_dir on the same provider sits inside this one's
         // remote subtree, skip it here so the two passes don't fight.
@@ -127,6 +134,29 @@ impl Snapshot {
             excluded_remote_prefixes.push(remote);
             excluded_local_prefixes.push(format!("{}/{local}", sync_dir.local_path));
         }
+
+        Self {
+            local_prefixes: excluded_local_prefixes,
+            remote_prefixes: excluded_remote_prefixes,
+            undecided_nested,
+        }
+    }
+}
+
+impl Snapshot {
+    pub(super) fn build(
+        remote: &Remote,
+        sync_dir: &SyncDir,
+        repo: &dyn Repository,
+        client: &dyn BackendClient,
+        all_sync_dirs: &[SyncDir],
+        cancel: &Cancel,
+    ) -> Result<Self, String> {
+        let LeftOut {
+            local_prefixes: excluded_local_prefixes,
+            remote_prefixes: excluded_remote_prefixes,
+            undecided_nested,
+        } = LeftOut::load(sync_dir, repo, all_sync_dirs);
 
         // 1. DB (cheap, authoritative for "what we last saw"). Drop any
         //    tracked rows that now fall inside an excluded subtree — they
