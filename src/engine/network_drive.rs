@@ -11,6 +11,9 @@ use crate::domain::{
     sync::{SyncDir, SyncMode},
 };
 
+/// How long rclone gets to clean up after an unmounted drive before another one is mounted in its place.
+const UNMOUNT_CLEANUP: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// The mounts this process made, by local path.
 static MOUNTS: LazyLock<Mutex<HashMap<String, Mount>>> = LazyLock::new(Mutex::default);
 
@@ -23,6 +26,8 @@ struct Mount {
     remote_path: String,
     /// The folder's ID, which names its local trash ([`trash_dir`]).
     folder_id: i32,
+    /// It was to be unmounted but couldn't, as a file on it is still open; the folder's next pass tries again.
+    stale: bool,
 }
 
 /// What rclone mounts for network drive folder `folder_id`, `remote_path` on `remote`. On Linux the remote goes through Syncative's trash wrapper (`src/go/rclone/trash/trashfs.go`): a file manager's trash on the mount, `.Trash-<uid>`, stays in [`trash_dir`] on this computer, and trashing there trashes the file on the remote. Android's document provider has no trash folder and shows the remote as it is.
@@ -82,6 +87,7 @@ pub fn ensure_mounted(
         remote: remote.to_owned(),
         remote_path: remote_path.to_owned(),
         folder_id,
+        stale: false,
     };
     let fs = mount.fs.clone();
     let mut mounts = MOUNTS.lock().map_err(|e| e.to_string())?;
@@ -95,7 +101,11 @@ pub fn ensure_mounted(
         mounts.remove(local_path);
     }
     if mounts.contains_key(local_path) {
-        unmount_locked(&mut mounts, local_path)?;
+        unmount_locked(&mut mounts, local_path).map_err(|e| unmount_error(local_path, &e))?;
+        if cfg!(target_os = "linux") {
+            // rclone cleans up after the old mount in the background and unmounts whatever it still finds at the path, so the new one waits for that.
+            std::thread::sleep(UNMOUNT_CLEANUP);
+        }
     }
     if cfg!(target_os = "android") {
         let input = serde_json::json!({ "fs": fs });
@@ -324,6 +334,20 @@ fn mount_error(reply: &str) -> String {
     }
 }
 
+/// rclone's answer to a failed unmount as a sentence for the folder's log.
+fn unmount_error(local_path: &str, reply: &str) -> String {
+    let text = rpc_error(reply);
+    if text.contains("busy") {
+        format!(
+            "{} is still in use. Close the files and folders open on it, then Syncative reconnects it.",
+            crate::util::fmt_home(local_path)
+        )
+    } else {
+        format!("Couldn't unmount the network drive: {text}")
+    }
+}
+
+/// Unmount the drive at `local_path`. When that fails because a file on it is open, it stays in `mounts` as stale; forgotten, the next mount would find the folder full of the drive's files.
 fn unmount_locked(mounts: &mut HashMap<String, Mount>, local_path: &str) -> Result<(), String> {
     let result = if cfg!(target_os = "android") {
         let input = serde_json::json!({ "fs": mounts.get(local_path).map(|m| &m.fs) });
@@ -332,7 +356,15 @@ fn unmount_locked(mounts: &mut HashMap<String, Mount>, local_path: &str) -> Resu
         let input = serde_json::json!({ "mountPoint": local_path });
         syncative_go::rpc("mount/unmount", input.to_string())
     };
-    mounts.remove(local_path);
+    if result.is_err()
+        && !cfg!(target_os = "android")
+        && rclone_mounts().is_some_and(|live| live.iter().any(|p| p == local_path))
+        && let Some(mount) = mounts.get_mut(local_path)
+    {
+        mount.stale = true;
+    } else {
+        mounts.remove(local_path);
+    }
     result.map(|_| ())
 }
 
@@ -390,6 +422,10 @@ pub fn retain(sync_dirs: &[SyncDir]) {
         };
         if let Err(err) = unmount_locked(&mut mounts, &path) {
             eprintln!("syncative: couldn't unmount the network drive at {path}: {err}");
+            if mounts.contains_key(&path) {
+                // Still in use: its cache too. The next reload or quitting tries again.
+                continue;
+            }
         }
         let kept: Vec<&Mount> = mounts.values().collect();
         if let Some(cache) = rclone_cache_dir() {
@@ -491,7 +527,21 @@ mod tests {
             remote: remote.to_owned(),
             remote_path: remote_path.to_owned(),
             folder_id,
+            stale: false,
         }
+    }
+
+    #[test]
+    fn a_drive_in_use_asks_to_close_its_files() {
+        let busy = r#"{"error":"exit status 1: fusermount3: failed to unmount /mnt/Photos: Device or resource busy","status":500}"#;
+        assert_eq!(
+            unmount_error("/mnt/Photos", busy),
+            "/mnt/Photos is still in use. Close the files and folders open on it, then Syncative reconnects it."
+        );
+        assert_eq!(
+            unmount_error("/mnt/Photos", r#"{"error":"mount not found"}"#),
+            "Couldn't unmount the network drive: mount not found"
+        );
     }
 
     /// The Go side's answer becomes the drive's files and the counts its state shows.
