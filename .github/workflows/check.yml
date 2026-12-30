@@ -1,4 +1,4 @@
-# Checks every pull request into develop and every push to it on GitHub's runners: the Nix source build (which runs cargo test), go test and the Android build. For Dependabot's pull requests it first puts the new vendorHash into nix/package.nix when go.sum changed, and merges them afterwards if every update in them is safe by its version number (doc/development/dependencies.md).
+# Checks every pull request into develop and every push to it on GitHub's runners: the Nix source build (which runs cargo test), go test and the Android build. For Dependabot's pull requests it first adds what follows from a new commit of go-proton-api and puts the new vendorHash into nix/package.nix, and merges them afterwards if every update in them is safe by its version number (doc/development/dependencies.md).
 name: Check
 
 on:
@@ -25,26 +25,44 @@ jobs:
       contents: write
     outputs:
       sha: ${{ steps.hash.outputs.sha }}
+      review: ${{ steps.proton.outputs.review }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.ref }}
           fetch-depth: 0
+          submodules: true
       - uses: cachix/install-nix-action@v32
-      - name: Update vendorHash if go.sum changed
+      # The tests don't cover Proton's servers, so a change to Proton's Go code, or to one of Proton's own modules (gopenpgp, go-crypto, go-srp, resty …), waits for review.
+      - name: Follow a new commit of go-proton-api
+        id: proton
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          api=src/go/proton/api
+          old="$(git rev-parse "$(git merge-base "origin/$BASE" HEAD):$api")"
+          new="$(git rev-parse "HEAD:$api")"
+          [ "$old" != "$new" ] || exit 0
+          files="$(git -C "$api" diff --name-only "$old" "$new")"
+          modules="$(git -C "$api" diff -U0 "$old" "$new" -- go.mod)"
+          if grep -q '\.go$' <<< "$files" || grep -qE '^[-+][^-+].*ProtonMail/' <<< "$modules"; then
+            echo "review=true" >> "$GITHUB_OUTPUT"
+          fi
+          nix develop -c scripts/update-proton-api.sh
+      - name: Update vendorHash if the Go modules changed
         id: hash
         env:
           BASE: ${{ github.base_ref }}
         run: |
-          if ! git diff --quiet "origin/$BASE...HEAD" -- src/go/go.sum; then
+          if ! git diff --quiet "$(git merge-base "origin/$BASE" HEAD)" -- src/go/go.sum src/go/proton/api; then
             sed -i 's#^\(\s*vendorHash = \)"sha256-[^"]*";#\1lib.fakeHash;#' nix/package.nix
             hash="$(nix build .#syncative-source 2>&1 | sed -n 's/.*got: *\(sha256-[A-Za-z0-9+\/=]*\).*/\1/p' | head -1 || true)"
             [ -n "$hash" ] || { echo "The build named no vendorHash." >&2; exit 1; }
             sed -i "s#^\(\s*vendorHash = \)lib.fakeHash;#\1\"$hash\";#" nix/package.nix
-            if ! git diff --quiet -- nix/package.nix; then
+            if ! git diff --quiet -- nix/package.nix src/go/go.mod src/go/go.sum; then
               git config user.name "github-actions[bot]"
               git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-              git commit -q -m ":arrow_up: Update vendorHash for the new Go modules" -- nix/package.nix
+              git commit -q -m ":arrow_up: Follow the update in the Go modules and nix/package.nix" -- nix/package.nix src/go/go.mod src/go/go.sum
               git push -q origin HEAD
             fi
           fi
@@ -144,9 +162,14 @@ jobs:
           DEPS: ${{ steps.meta.outputs.updated-dependencies-json }}
           PR: ${{ github.event.pull_request.html_url }}
           SHA: ${{ needs.vendor-hash.outputs.sha }}
+          REVIEW: ${{ needs.vendor-hash.outputs.review }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          # No update details at all also waits for review. A commit hash (Nix inputs) has no version to judge and is merged when the build passes. A version is split into numbers, missing parts count as 0; anything else (pre-releases) waits for review.
+          if [ "$REVIEW" = "true" ]; then
+            echo "Left for review: go-proton-api changed its Go code or one of Proton's own modules."
+            exit 0
+          fi
+          # No update details at all also waits for review. A commit hash (Nix inputs, go-proton-api) has no version to judge and is merged when the build passes. A version is split into numbers, missing parts count as 0; anything else (pre-releases) waits for review.
           safe="$(jq -r '
             def nums: ltrimstr("v") | split(".") | map(tonumber? // null) | . + [0, 0];
             length > 0 and all(.[];

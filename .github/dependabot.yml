@@ -1,4 +1,4 @@
-# Dependency updates as pull requests into develop (doc/development/dependencies.md): crates, Go modules and Actions Monday to Wednesday at 12 o'clock, so an update that needs another one merged first follows a day later; flake inputs Thursday at 12 o'clock. .github/workflows/check.yml tests each one and merges it if every update in it is a patch, or a minor step of a 1.x or later version; everything else waits for review. GitHub reads this file from main.
+# Dependency updates as pull requests into develop (doc/development/dependencies.md): crates, Go modules, go-proton-api and Actions Monday to Wednesday at 12 o'clock, so an update that needs another one merged first follows a day later; flake inputs Thursday at 12 o'clock. .github/workflows/check.yml tests each one and merges it if every update in it is a patch, or a minor step of a 1.x or later version, or a new commit of a flake input or of go-proton-api without changes to Proton's Go code or own modules; everything else waits for review. GitHub reads this file from main.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -41,6 +41,17 @@ updates:
         update-types: [patch]
       go-minor:
         update-types: [minor]
+
+  # go-proton-api (src/go/proton/api) at the latest commit of its default branch; scripts/update-proton-api.sh adds what follows from it.
+  - package-ecosystem: gitsubmodule
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: cron
+      cronjob: "0 12 * * 1-3"
+      timezone: Europe/Berlin
+    commit-message:
+      prefix: ":arrow_up:"
 
   - package-ecosystem: nix
     directory: /
