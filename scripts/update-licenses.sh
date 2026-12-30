@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerates assets/licenses.json, the "Open source licenses" in About: the license texts of every Rust crate (cargo-about) and Go package (go-licenses) built into Syncative, with each package's copyright lines (ScanCode). Run it before a release (doc/packaging/release.md) and commit the result.
+# Regenerates assets/licenses.json, the "Open source licenses" in About: the license texts of every Rust crate (cargo-about) and Go package (go-licenses) built into Syncative, with each package's copyright lines (ScanCode), and of the libraries bundled with the AppImage (their projects' license files). Run it before a release (doc/packaging/release.md) and commit the result.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"

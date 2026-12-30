@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import urllib.request
 
 tmp = sys.argv[1]
 # The command that runs ScanCode.
@@ -30,6 +31,11 @@ BUNDLED = [
     ("icondata_tb", "MIT", "Tabler Icons, bundled with icondata_tb", None, ["Copyright (c) 2020-2026 Paweł Kuna"]),
     ("icondata_mdi", "Apache-2.0", "Material Design Icons, bundled with icondata_mdi", None, ["Material Design Icons by Pictogrammers (https://pictogrammers.com), icons under Apache 2.0 by the Pictogrammers Free License"]),
     ("syncative", "MIT", "Ionicons (one icon in Syncative)", None, ["Copyright (c) 2015-present Ionic (http://ionic.io/)"]),
+]
+# System libraries that appimage/build-inside.sh packs, in the versions of its Ubuntu 22.04: the license, the name to show, the version, the project's own license file, and the lines around the part of it that covers the library (None: all of it).
+APPIMAGE_LIBRARIES = [
+    ("MIT", "libxkbcommon and libxkbcommon-x11, bundled with the AppImage", "1.4.0", "https://raw.githubusercontent.com/xkbcommon/libxkbcommon/xkbcommon-1.4.0/LICENSE", ("BEGINNING OF SOFTWARE COPYRIGHT/LICENSE STATEMENTS:", "END OF SOFTWARE COPYRIGHT/LICENSE STATEMENTS")),
+    ("MIT", "libxcb-xkb, bundled with the AppImage", "1.14", "https://gitlab.freedesktop.org/xorg/lib/libxcb/-/raw/libxcb-1.14/COPYING", None),
 ]
 # Licenses cargo-about finds in a crate for something not in it: webpki names BetterTLS, whose test suite it doesn't ship.
 SKIP = {("webpki", "Pixar")}
@@ -232,6 +238,15 @@ for crate, kind, name, path, notices in BUNDLED:
         add(kind, read(os.path.join(os.path.dirname(package["manifest_path"]), path)), name, "")
     else:
         common.append((kind, name, notices))
+
+for kind, name, version, url, part in APPIMAGE_LIBRARIES:
+    with urllib.request.urlopen(url, timeout=30) as response:
+        text = response.read().decode()
+    if part:
+        start, end = part
+        text = text[text.index(start) + len(start):text.index(end)]
+    # Without the rules between the statements.
+    add(kind, re.sub(r"^-{10,}$", "", text, flags=re.M), name, version)
 
 versions = {}
 for line in open(os.path.join(tmp, "go-modules.txt")):
