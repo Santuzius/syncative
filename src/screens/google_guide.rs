@@ -1,4 +1,4 @@
-//! The guide through creating a Google OAuth client of the user's own, shown in the add-remote dialog for Google Drive: one step at a time, each with a button that opens the matching page of the Google Cloud console and copy buttons beside the instructions that say what to enter there. Google has no API that creates such a client, so the user clicks through the console.
+//! The guide through creating a Google OAuth client of the user's own, shown in the add-remote dialog for Google Drive when the user asks for it: one step at a time, each with a button that opens the matching page of the Google Cloud console and copy buttons beside the instructions that say what to enter there. Google has no API that creates such a client, so the user clicks through the console.
 //!
 //! The console links are the ones Google's own guides use: [create a project](https://developers.google.com/workspace/guides/create-project), [Drive API quickstart](https://developers.google.com/workspace/drive/api/quickstart/python) (enable the API, Branding, Audience, Data Access, Clients).
 
@@ -78,7 +78,7 @@ pub const STEPS: &[Step] = &[
     Step {
         title: "Set up the sign-in screen",
         page: (
-            "Open Google Auth Platform",
+            "Open Auth Platform",
             "https://console.cloud.google.com/auth/overview",
         ),
         instructions: &[
@@ -278,13 +278,13 @@ pub fn view<'a>(index: usize, copied: Option<&'static str>) -> Element<'a, Msg> 
         );
     }
     nav = nav.push(Space::new().width(Length::Fill));
+    nav = nav.push(
+        button(text("Close the guide").size(CAPTION))
+            .padding([5, 8])
+            .style(theme::button_flat)
+            .on_press(Msg::ToggleGuide),
+    );
     if index < LAST {
-        nav = nav.push(
-            button(text("I have a client ID").size(CAPTION))
-                .padding([5, 8])
-                .style(theme::button_flat)
-                .on_press(Msg::GuideStep(LAST)),
-        );
         nav = nav.push(
             button(text("Next").size(CAPTION))
                 .padding([5, 12])

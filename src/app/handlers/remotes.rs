@@ -168,6 +168,11 @@ impl SyncativeApp {
             add_remote::Msg::OpenJottacloudLoginToken => {
                 open_in_browser(crate::services::auth::jottacloud::LOGIN_TOKENS)
             }
+            add_remote::Msg::ToggleGuide => {
+                draft.guide_open = !draft.guide_open;
+                draft.copied = None;
+                draft.error = None;
+            }
             add_remote::Msg::GuideStep(step) => {
                 draft.guide_step = step;
                 draft.copied = None;
@@ -561,8 +566,6 @@ impl SyncativeApp {
             .and_then(|r| r.provider_kind);
         let mut draft = add_remote::Draft {
             provider,
-            // Google Drive: someone signing in again likely has a client ID already; Back leads to the guide.
-            guide_step: crate::screens::google_guide::LAST,
             ..Default::default()
         };
         // Nextcloud and ownCloud: where and as whom stay as they were; only the password is asked for again.

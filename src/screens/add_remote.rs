@@ -50,7 +50,9 @@ pub enum Msg {
     /// Open / copy the link of a running browser sign-in.
     OpenAuthLink,
     CopyAuthLink,
-    /// Show this step of the guide through creating a Google client ID.
+    /// Open or close the guide through creating a Google client ID.
+    ToggleGuide,
+    /// Show this step of that guide.
     GuideStep(usize),
     /// Open a page of the Google Cloud console the guide leads to.
     OpenLink(&'static str),
@@ -200,7 +202,9 @@ pub struct Draft {
     pub own_client: bool,
     pub client_id: String,
     pub client_secret: String,
-    /// Google Drive: the step of the client ID guide on show.
+    /// Google Drive: the client ID guide shows, in place of the client ID fields until its last step.
+    pub guide_open: bool,
+    /// The step of that guide, kept while it is closed.
     pub guide_step: usize,
     // Local folder:
     pub folder: String,
@@ -227,11 +231,16 @@ impl Draft {
             .is_some_and(|p| p.is_oauth() || (p.is_proton_drive() && !self.proton_password))
     }
 
-    /// Submit is possible: a provider is chosen, nothing is running, and for Google Drive the guide has reached the client ID fields.
+    /// The client ID fields of Google Drive show: the guide is closed or has reached its last step, which fills them.
+    fn asks_for_google_client(&self) -> bool {
+        !self.guide_open || self.guide_step >= google_guide::LAST
+    }
+
+    /// Submit is possible: a provider is chosen, nothing is running, and for Google Drive the client ID fields show.
     pub fn can_submit(&self) -> bool {
         !self.busy
             && match self.provider {
-                Some(ProviderKind::GDrive) => self.guide_step >= google_guide::LAST,
+                Some(ProviderKind::GDrive) => self.asks_for_google_client(),
                 Some(_) => true,
                 None => false,
             }
@@ -518,9 +527,21 @@ pub fn view(draft: &Draft, beta: bool) -> Element<'_, Msg> {
         }
         Some(ProviderKind::GDrive) => {
             body = body.push(third_party_notice("Google"));
-            body = body.push(instruction("Google Drive needs a client ID of your own, which Syncative signs in to Google with. Follow the steps below to create it in the Google Cloud console."));
-            body = body.push(google_guide::view(draft.guide_step, draft.copied));
-            if draft.guide_step >= google_guide::LAST {
+            if draft.guide_open {
+                body = body.push(instruction(
+                    "Follow the steps below to create your client ID in the Google Cloud console.",
+                ));
+                body = body.push(google_guide::view(draft.guide_step, draft.copied));
+            } else {
+                body = body.push(instruction("Google Drive needs a client ID of your own, which Syncative signs in to Google with. If you don't have one yet, the guide shows you how."));
+                body = body.push(
+                    button(text("Show the guide").size(TEXT))
+                        .padding([6, 14])
+                        .style(theme::button_secondary)
+                        .on_press_maybe((!draft.busy).then_some(Msg::ToggleGuide)),
+                );
+            }
+            if draft.asks_for_google_client() {
                 body = body.push(field(
                     "Client ID",
                     input(
@@ -686,5 +707,18 @@ mod tests {
             ..Draft::default()
         };
         assert_eq!(reauth.name_error(["Cloud"]), None);
+    }
+
+    #[test]
+    fn google_drive_connects_unless_the_guide_hides_the_fields() {
+        let mut draft = Draft {
+            provider: Some(ProviderKind::GDrive),
+            ..Draft::default()
+        };
+        assert!(draft.can_submit());
+        draft.guide_open = true;
+        assert!(!draft.can_submit());
+        draft.guide_step = google_guide::LAST;
+        assert!(draft.can_submit());
     }
 }
