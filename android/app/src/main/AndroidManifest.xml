@@ -14,11 +14,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- Which app shows folders, to open a network drive in it (Bridge.openNetworkDrive). -->
+    <!-- Which app has the folder picker, the Files app, to open a network drive in it (Bridge.openNetworkDrive). -->
     <queries>
         <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:mimeType="vnd.android.document/directory" />
+            <action android:name="android.intent.action.OPEN_DOCUMENT_TREE" />
         </intent>
     </queries>
 

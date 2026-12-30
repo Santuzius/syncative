@@ -250,10 +250,10 @@ public final class Bridge {
 
     /** Shows the network drive `root` in the file manager. */
     public static void openNetworkDrive(Context context, int root) {
-        // The Files app opens a provider's root from its root URI (a document URI of another app's provider it opens at its default place). Other apps also take root URIs, so the Files app, the one showing folders, is asked by name.
+        // The Files app opens a provider's root from its root URI (a document URI of another app's provider it opens at its default place). Other apps also take root URIs, so the Files app is asked by name. It is the app with Android's folder picker, where it outranks all others; for showing folders, another file manager makes Android answer with its app chooser.
         Uri folder = DocumentsContract.buildRootUri(NetworkDriveProvider.AUTHORITY, String.valueOf(root));
         Intent intent = new Intent(Intent.ACTION_VIEW).setDataAndType(folder, DocumentsContract.Root.MIME_TYPE_ITEM).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        android.content.pm.ResolveInfo files = context.getPackageManager().resolveActivity(new Intent(Intent.ACTION_VIEW).setType(DocumentsContract.Document.MIME_TYPE_DIR), 0);
+        android.content.pm.ResolveInfo files = context.getPackageManager().resolveActivity(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 0);
         if (files != null && files.activityInfo != null) {
             intent.setPackage(files.activityInfo.packageName);
         }
