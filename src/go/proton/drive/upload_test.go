@@ -25,7 +25,7 @@ import (
 // newFormatFile is the node key and the content key packet of a file as Proton's newer apps make them: the node key stays v4 but announces the new format, the key packet is v6.
 func newFormatFile(t *testing.T) (*crypto.KeyRing, []byte) {
 	t.Helper()
-	entity, err := openpgp.NewEntity("Drive key", "", "noreply@protonmail.com", &packet.Config{Algorithm: packet.PubKeyAlgoEdDSA, DefaultCipher: packet.CipherAES256, AEADConfig: aeadConfig.AEADConfig})
+	entity, err := openpgp.NewEntity("Drive key", "", "noreply@protonmail.com", &packet.Config{Time: crypto.GetTime, Algorithm: packet.PubKeyAlgoEdDSA, DefaultCipher: packet.CipherAES256, AEADConfig: aeadConfig.AEADConfig})
 	if err != nil {
 		t.Fatal(err)
 	}
