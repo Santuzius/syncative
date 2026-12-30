@@ -7,11 +7,13 @@ package drive
 // session grow on top of this file.
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"io"
 
+	"github.com/ProtonMail/go-proton-api"
 	"github.com/ProtonMail/gopenpgp/v2/crypto"
 	"github.com/ProtonMail/gopenpgp/v2/helper"
 )
@@ -132,13 +134,14 @@ func getKeyRing(kr, addrKR *crypto.KeyRing, key, passphrase, passphraseSignature
 }
 
 // decryptBlockIntoBuffer decrypts a downloaded block with its session
-// key, verifies the detached encrypted signature against the node
-// keyring, writes the plaintext into `buffer`, and checks the SHA-256
-// of the ciphertext against `originalHash`.
-func decryptBlockIntoBuffer(
+// key, checks who signed it (see signers.go), writes the plaintext into
+// `buffer`, and checks the SHA-256 of the ciphertext against the one
+// the block came with.
+func (s *Session) decryptBlockIntoBuffer(
+	ctx context.Context,
 	sessionKey *crypto.SessionKey,
-	addrKR, nodeKR *crypto.KeyRing,
-	originalHash, encSignature string,
+	nodeKR *crypto.KeyRing,
+	block *proton.Block,
 	buffer io.ReaderFrom,
 	data []byte,
 ) error {
@@ -146,11 +149,7 @@ func decryptBlockIntoBuffer(
 	if err != nil {
 		return err
 	}
-	encSignatureArm, err := crypto.NewPGPMessageFromArmored(encSignature)
-	if err != nil {
-		return err
-	}
-	if err := addrKR.VerifyDetachedEncrypted(plainMessage, encSignatureArm, nodeKR, crypto.GetUnixTime()); err != nil {
+	if err := s.checkBlock(ctx, block, plainMessage, nodeKR); err != nil {
 		return err
 	}
 	if _, err := buffer.ReadFrom(plainMessage.NewReader()); err != nil {
@@ -158,7 +157,7 @@ func decryptBlockIntoBuffer(
 	}
 	h := sha256.New()
 	h.Write(data)
-	if base64.StdEncoding.EncodeToString(h.Sum(nil)) != originalHash {
+	if base64.StdEncoding.EncodeToString(h.Sum(nil)) != block.Hash {
 		return ErrDownloadedBlockHashVerificationFailed
 	}
 	return nil

@@ -25,3 +25,20 @@ Behind *Enter the password here instead*. Proton may refuse it although the pass
 - **Code 2028**, HTTP 422 at `POST /auth/v4`, with the message "This version of the app is no longer supported, please update to continue using the app". The message is misleading: 2028 is `BANNED` in [Proton's own code](https://github.com/ProtonMail/protoncore_android/blob/main/network/domain/src/main/kotlin/me/proton/core/network/domain/ResponseCodes.kt), its abuse protection, while a version that is too old gets 5003. It can also come after a solved CAPTCHA. Other third-party clients see it too ([proton-drive-linux#39](https://github.com/narrrl/proton-drive-linux/issues/39), [proton-photos#143](https://github.com/gitakoos/proton-photos/pull/143)); for some it ended after a day without tries, for others not. Syncative shows its own message, which points to the browser.
 
 In December 2026 an account whose password sign-in got 2028 could sign in through the browser from the same computer, under Syncative's app version.
+
+## Who signed what
+
+Every name, node key and revision is signed, and the API names the signer: `NameSignatureEmail` and `SignatureEmail` on a link, `SignatureEmail` on a revision and a block. It isn't always the address that owns the drive. It can also be another address of the account, someone the folder is shared with, or nobody (an empty field) for an upload through a public link. Upstream's `Link` drops both fields, so links are read as `extras.Link`.
+
+`src/go/proton/drive/signers.go` picks the keys, following [Proton's SDK](https://github.com/ProtonDriveApps/sdk/blob/main/client/js/src/internal/nodes/cryptoService.ts):
+
+- **An address of the account:** the keys of any of its addresses.
+- **Another account:** its public keys from `GET /core/v4/keys/all`, kept for an hour. 33102 and 33103 mean that Proton has none.
+- **Nobody:** the key of the folder for a name and a node key, the file's own key for its content.
+
+What happens when the signer can't be checked, e.g. as their account is gone:
+
+- **A name** is used all the same and noted in the log, as Proton's apps do. An error would fail the listing of its whole folder, and an item left out of a listing looks like a deletion to the sync.
+- **A node key or content** is refused. Whoever made a node key can read what is uploaded with it, and content ends up on the disk. For node keys this is stricter than Proton's SDK on purpose, which uses them and only marks their author as unverified. A folder made by a deleted account therefore still fails, with "can't verify who made a file's or folder's key".
+
+Before that, only the keys of the drive's own address counted, and one item signed with another key failed its folder with "Signature Verification Error: No matching signature". gopenpgp says that only for a signature inside an encrypted message, which here means a name; a detached one, as on a node key, gives "Invalid signature".

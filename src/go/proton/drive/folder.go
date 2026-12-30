@@ -2,20 +2,12 @@ package drive
 
 // Drive read surface: listing children + statting a link.
 //
-// Ported and simplified from Proton-API-Bridge/folder.go. Two
-// deliberate deviations from Bridge:
-//
-//   1. Bridge threads a `signatureVerificationKeyring` composed from
-//      the signer's email address through every GetName / GetKeyRing
-//      call. Upstream Link doesn't expose `SignatureEmail` /
-//      `NameSignatureEmail` — those fields only exist on
-//      RevisionMetadata. For single-account usage (our case) the
-//      owner's default address keyring is always the correct
-//      verifier, which is what we pass.
-//   2. Folder links fetched during listings are cached on the Session's
-//      linkCache so that recursive listings and subsequent linkKR
-//      calls hit the cache instead of re-fetching each link
-//      individually.
+// Ported and simplified from Proton-API-Bridge/folder.go. Names and
+// keys are checked against whoever signed them, see signers.go. One
+// deliberate deviation from Bridge: folder links fetched during
+// listings are cached on the Session's linkCache so that recursive
+// listings and subsequent linkKR calls hit the cache instead of
+// re-fetching each link individually.
 //
 // Bridge's original `folder.go::ListDirectory` filters out
 // non-active children (drafts, trashed, deleted). We do the same.
@@ -25,6 +17,8 @@ import (
 	"log"
 	"sync"
 	"time"
+
+	"syncative/go/proton/extras"
 
 	"github.com/ProtonMail/go-proton-api"
 )
@@ -67,7 +61,7 @@ type DumpEntry struct {
 // the active one — i.e. when content actually changes — so it's the
 // right "remote content version" signal. Folders have no
 // FileProperties; fall back to the link timestamps for them.
-func entryFromLink(link *proton.Link, name string) *Entry {
+func entryFromLink(link *extras.Link, name string) *Entry {
 	modTime := stableModTime(link)
 	return &Entry{
 		LinkID:       link.LinkID,
@@ -80,7 +74,7 @@ func entryFromLink(link *proton.Link, name string) *Entry {
 	}
 }
 
-func stableModTime(link *proton.Link) int64 {
+func stableModTime(link *extras.Link) int64 {
 	if link.FileProperties != nil {
 		if t := link.FileProperties.ActiveRevision.CreateTime; t != 0 {
 			return t
@@ -129,7 +123,7 @@ func (s *Session) ListAllChildren(ctx context.Context, folderLinkID string) ([]*
 		return nil, err
 	}
 
-	childrenLinks, err := s.c.ListChildren(ctx, s.mainShare.ShareID, folderLink.LinkID, true)
+	childrenLinks, err := extras.ListChildren(ctx, s.protonextAuth(), s.mainShare.ShareID, folderLink.LinkID)
 	if err != nil {
 		return nil, err
 	}
@@ -141,10 +135,10 @@ func (s *Session) ListAllChildren(ctx context.Context, folderLinkID string) ([]*
 
 	out := make([]*DumpEntry, 0, len(childrenLinks))
 	for i := range childrenLinks {
-		child := &childrenLinks[i]
+		child := &childrenLinks[i].Link
 		s.cacheLink(*child)
 
-		name, err := child.GetName(folderKR, s.defaultAddrKR)
+		name, err := s.linkName(ctx, child, folderKR)
 		if err != nil {
 			// Decryption may fail for very old trashed/deleted links;
 			// log and use a placeholder so the dump is still useful.
@@ -174,8 +168,8 @@ func (s *Session) ListAllChildren(ctx context.Context, folderLinkID string) ([]*
 //
 // Design: two-phase approach to avoid concurrent access to Session caches.
 //
-//	Phase 1: BFS with goroutine pool — only calls s.c.ListChildren()
-//	         (thread-safe). Collects raw proton.Link slices per folder.
+//	Phase 1: BFS with goroutine pool — only calls extras.ListChildren()
+//	         (thread-safe). Collects raw extras.Child slices per folder.
 //	Phase 2: Sequential walk — caches links, resolves keyrings,
 //	         decrypts names, builds Entry list with full paths.
 func (s *Session) ListRecursive(ctx context.Context, rootLinkID string) ([]*Entry, error) {
@@ -197,7 +191,7 @@ func (s *Session) listRecursive(ctx context.Context, rootLinkID string) ([]*Entr
 		mu       sync.Mutex
 		wg       sync.WaitGroup
 		firstErr error
-		results  = make(map[string][]proton.Link) // folderLinkID → children
+		results  = make(map[string][]extras.Child) // folderLinkID → children
 	)
 
 	// errSeen returns true if an error has already been recorded.
@@ -218,7 +212,7 @@ func (s *Session) listRecursive(ctx context.Context, rootLinkID string) ([]*Entr
 
 	// storeResult saves the children slice and returns the sub-folders
 	// that need further traversal.
-	storeResult := func(folderID string, children []proton.Link) []string {
+	storeResult := func(folderID string, children []extras.Child) []string {
 		mu.Lock()
 		defer mu.Unlock()
 		results[folderID] = children
@@ -243,7 +237,7 @@ func (s *Session) listRecursive(ctx context.Context, rootLinkID string) ([]*Entr
 		}
 
 		sem <- struct{}{}
-		children, err := s.c.ListChildren(ctx, s.mainShare.ShareID, linkID, true)
+		children, err := extras.ListChildren(ctx, s.protonextAuth(), s.mainShare.ShareID, linkID)
 		<-sem
 
 		if err != nil {
@@ -275,7 +269,7 @@ func (s *Session) listRecursive(ctx context.Context, rootLinkID string) ([]*Entr
 	for _, children := range results {
 		for i := range children {
 			if children[i].Type == proton.LinkTypeFolder {
-				s.cacheLink(children[i])
+				s.cacheLink(children[i].Link)
 			}
 		}
 	}
@@ -308,11 +302,11 @@ func (s *Session) listRecursive(ctx context.Context, rootLinkID string) ([]*Entr
 		}
 
 		for i := range children {
-			child := &children[i]
+			child := &children[i].Link
 			if child.State != proton.LinkStateActive {
 				continue
 			}
-			name, err := child.GetName(folderKR, s.defaultAddrKR)
+			name, err := s.linkName(ctx, child, folderKR)
 			if err != nil {
 				return nil, err
 			}
@@ -334,8 +328,8 @@ func (s *Session) listRecursive(ctx context.Context, rootLinkID string) ([]*Entr
 }
 
 // refreshLink fetches a link from the API, bypassing and updating the link cache.
-func (s *Session) refreshLink(ctx context.Context, linkID string) (proton.Link, error) {
-	link, err := s.c.GetLink(ctx, s.mainShare.ShareID, linkID)
+func (s *Session) refreshLink(ctx context.Context, linkID string) (extras.Link, error) {
+	link, err := extras.GetLink(ctx, s.protonextAuth(), s.mainShare.ShareID, linkID)
 	if err != nil {
 		return link, err
 	}
